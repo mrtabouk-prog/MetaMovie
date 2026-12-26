@@ -147,8 +147,8 @@ private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
 private fun fetchAffiliateLink(film: Film, onResult: (String?, String?) -> Unit) {
     thread {
         try {
-            val contentId = if (film.uperaId.isNotBlank() && film.uperaId != "null") film.uperaId else film.id
-            val contentType = if (film.kind == "فیلم") "movie" else "series"
+            val contentId = film.id
+            val contentType = if (film.kind == "فیلم") "movie" else "episode"
             val endpoint = "https://seeko.film/api/v1/ghost/GetLink?token=&id=" +
                 java.net.URLEncoder.encode(contentId, "UTF-8") + "&type=" + contentType + "&mobile="
             val connection = URL(endpoint).openConnection() as HttpURLConnection

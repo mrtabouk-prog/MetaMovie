@@ -13,7 +13,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -434,9 +433,17 @@ fun MetaMovieApp() {
                         downloadLoading = downloadLoading, downloadMessage = downloadMessage,
                         onEpisodeDownload = { ep -> fetchAffiliateLinks(ep) { links, message ->
                             if (links?.downloadUrl != null) {
-                                try { downloadMovieFile(context, links.downloadUrl, ep.title) } catch (_: Exception) { }
+                                try { downloadMovieFile(context, links.downloadUrl, ep.title); downloadMessage = "دانلود قسمت ${ep.episode} شروع شد." } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
                             } else { downloadMessage = message ?: "لینک دانلود این قسمت موجود نیست." }
                         } },
+                        onDownloadAllEpisodes = { episodesForDownload ->
+                            episodesForDownload.forEach { ep -> fetchAffiliateLinks(ep) { links, message ->
+                                if (links?.downloadUrl != null) {
+                                    try { downloadMovieFile(context, links.downloadUrl, ep.title) } catch (_: Exception) { }
+                                } else { downloadMessage = message ?: "برای بعضی قسمت‌ها لینک دانلود موجود نیست." }
+                            } }
+                            downloadMessage = "درخواست دانلود همه ${episodesForDownload.size} قسمت ارسال شد؛ وضعیت دانلودها را از اعلان‌های گوشی ببین."
+                        },
                         canDownload = mediaLinks?.downloadUrl != null,
                         onPlay = {
                             playLoading = true; playError = null
@@ -550,7 +557,7 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, onEpisodeDownload: (Film) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, onEpisodeDownload: (Film) -> Unit, onDownloadAllEpisodes: (List<Film>) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
@@ -579,6 +586,9 @@ private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, on
         if (film.kind == "سریال") {
             Spacer(Modifier.height(18.dp))
             Text("قسمت‌های سریال (${episodes.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (episodes.isNotEmpty()) {
+                OutlinedButton(onClick = { onDownloadAllEpisodes(episodes) }, modifier = Modifier.fillMaxWidth()) { Text("دانلود همه قسمت‌ها") }
+            }
             episodes.forEach { ep ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).background(Panel, RoundedCornerShape(10.dp)).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {

@@ -465,13 +465,18 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
 }
 
 private fun prefetchMediaLinksBlocking(context: android.content.Context, items: List<Film>) {
+    val executor = java.util.concurrent.Executors.newFixedThreadPool(3)
     items.distinctBy { mediaCacheKey(it) }.forEach { film ->
-        if (!hasMediaLinkCache(context, film)) {
-            val latch = java.util.concurrent.CountDownLatch(1)
-            fetchAffiliateLinks(context, film, onResult = { _, _ -> latch.countDown() })
-            try { latch.await(35, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { return }
+        executor.submit {
+            if (!hasMediaLinkCache(context, film)) {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                fetchAffiliateLinks(context, film, onResult = { _, _ -> latch.countDown() })
+                try { latch.await(35, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            }
         }
     }
+    executor.shutdown()
+    try { executor.awaitTermination(6, java.util.concurrent.TimeUnit.HOURS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
 }
 private fun startFirstRunWarmup(context: android.content.Context, firstBatch: List<Film>, onFullCatalog: (List<Film>) -> Unit) {
     thread {

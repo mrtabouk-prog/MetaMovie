@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
@@ -187,7 +188,14 @@ fun MetaMovieApp() {
     var playLoading by remember { mutableStateOf(false) }
     var playError by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val favorites = remember { mutableStateListOf<String>() }
+    val preferences = remember { context.getSharedPreferences("metamovie_settings", android.content.Context.MODE_PRIVATE) }
+    val favorites = remember { mutableStateListOf<String>().apply {
+        addAll(preferences.getStringSet("favorites", emptySet()) ?: emptySet())
+    } }
+    fun toggleFavorite(id: String) {
+        if (favorites.contains(id)) favorites.remove(id) else favorites.add(id)
+        preferences.edit().putStringSet("favorites", favorites.toSet()).apply()
+    }
 
     fun load() {
         loading = true
@@ -221,7 +229,7 @@ fun MetaMovieApp() {
             Surface(Modifier.fillMaxSize(), color = Night) {
                 if (chosen != null) {
                     DetailScreen(chosen!!, favorites.contains(chosen!!.id),
-                        onFavorite = { if (favorites.contains(chosen!!.id)) favorites.remove(chosen!!.id) else favorites.add(chosen!!.id) },
+                        onFavorite = { toggleFavorite(chosen!!.id) },
                         onBack = { chosen = null }, playLoading = playLoading, playError = playError, onPlay = {
                             playLoading = true; playError = null
                             fetchAffiliateLink(chosen!!) { link, message ->

@@ -322,7 +322,27 @@ private data class MediaLinks(
     val downloadOptions: List<DownloadOption> = emptyList()
 )
 
-private fun fetchAffiliateLinks(film: Film, onSizes: ((List<DownloadOption>) -> Unit)? = null, onResult: (MediaLinks?, String?) -> Unit) {
+private fun mediaCacheKey(film: Film) = "${film.owner}:${film.id}"
+private fun saveMediaLinkCache(context: android.content.Context, film: Film, links: MediaLinks) {
+    try {
+        val prefs = context.getSharedPreferences("metamovie_media_cache", android.content.Context.MODE_PRIVATE)
+        val options = JSONArray()
+        links.downloadOptions.forEach { options.put(JSONObject().put("label",it.label).put("url",it.url).put("quality",it.quality).put("sizeBytes",it.sizeBytes ?: JSONObject.NULL)) }
+        prefs.edit().putString(mediaCacheKey(film), JSONObject().put("streamUrl",links.streamUrl).put("downloadUrl",links.downloadUrl).put("options",options).toString()).apply()
+    } catch (_: Exception) { }
+}
+private fun readMediaLinkCache(context: android.content.Context, film: Film): MediaLinks? {
+    return try {
+        val raw = context.getSharedPreferences("metamovie_media_cache", android.content.Context.MODE_PRIVATE).getString(mediaCacheKey(film), null) ?: return null
+        val root = JSONObject(raw)
+        val rows = root.optJSONArray("options") ?: JSONArray()
+        val options = (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let { DownloadOption(it.optString("label"),it.optString("url"),it.optString("quality"),if(it.isNull("sizeBytes")) null else it.optLong("sizeBytes")) } }
+        MediaLinks(root.optString("streamUrl").takeIf { it.isNotBlank() && it != "null" },root.optString("downloadUrl").takeIf { it.isNotBlank() && it != "null" },options)
+    } catch (_: Exception) { null }
+}
+private fun hasMediaLinkCache(context: android.content.Context, film: Film) = readMediaLinkCache(context, film) != null
+
+private fun fetchAffiliateLinks(context: android.content.Context, film: Film, onSizes: ((List<DownloadOption>) -> Unit)? = null, onResult: (MediaLinks?, String?) -> Unit) {
     thread {
         var connection: HttpURLConnection? = null
         try {
@@ -366,9 +386,13 @@ private fun fetchAffiliateLinks(film: Film, onSizes: ((List<DownloadOption>) -> 
                 when (value) {
                     is JSONObject -> {
                         val keys = value.keys()
+                        val qualityHint = listOf("quality","resolution","label","name","title","format","height").mapNotNull { key ->
+                            value.opt(key)?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+                        }.joinToString(" ")
                         while (keys.hasNext()) {
                             val k = keys.next()
-                            scan(value.opt(k), if (path.isBlank()) k.lowercase() else "$path.${k.lowercase()}")
+                            val nextPath = listOf(path, qualityHint, k.lowercase()).filter { it.isNotBlank() }.joinToString(".")
+                            scan(value.opt(k), nextPath)
                         }
                     }
                     is JSONArray -> for (i in 0 until value.length()) scan(value.opt(i), path)
@@ -378,24 +402,27 @@ private fun fetchAffiliateLinks(film: Film, onSizes: ((List<DownloadOption>) -> 
             scan(json)
             // Affiliate responses can use signed URLs without a visible file extension.
             // Keep URLs whose JSON field names indicate a media/download resource as well.
+            fun normalizeDigits(value: String) = value
+                .replace('۰','0').replace('۱','1').replace('۲','2').replace('۳','3').replace('۴','4')
+                .replace('۵','5').replace('۶','6').replace('۷','7').replace('۸','8').replace('۹','9')
+                .replace('٠','0').replace('١','1').replace('٢','2').replace('٣','3').replace('٤','4')
+                .replace('٥','5').replace('٦','6').replace('٧','7').replace('٨','8').replace('٩','9')
             val mediaUrls = urls.filter { (path, u) ->
                 val clean = u.substringBefore("?").lowercase()
-                val hasVideoExtension = clean.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|avi|mov|m4v|ts)(/.*)?$"))
+                val hasVideoExtension = clean.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|avi|mov|m4v|webm|ts)(/.*)?$"))
                 val keySuggestsMedia = path.contains("download") || path.contains("stream") ||
                     path.contains("video") || path.contains("media") || path.contains("file") ||
+                    path.contains("quality") || path.contains("resolution") ||
                     path.endsWith(".url") || path.endsWith(".link")
                 val notImage = !clean.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif|svg)(/.*)?$"))
                 (hasVideoExtension || keySuggestsMedia) && notImage
             }.distinctBy { it.second }
             val options = mediaUrls.filter { (path, u) ->
-                val lowerPath = path.lowercase()
-                !u.contains(".m3u8", true) && !u.contains(".mpd", true) &&
-                    (lowerPath.contains("download") || lowerPath.contains("file") ||
-                        lowerPath.contains("video") || lowerPath.contains("media") ||
-                        !u.substringBefore("?").contains(".m3u8", true))
+                !u.contains(".m3u8", true) && !u.contains(".mpd", true)
             }.distinctBy { it.second }.mapNotNull { (path, url) ->
-                val quality = Regex("(?i)(1080p|720p|480p)").find(path + " " + url)?.value?.uppercase()
-                    ?: return@mapNotNull null
+                val source = normalizeDigits("$path $url").lowercase()
+                val match = Regex("(?<![0-9])(1080|720|480)\\s*p?(?![0-9])").find(source) ?: return@mapNotNull null
+                val quality = match.groupValues[1] + "P"
                 DownloadOption("$quality  •  در حال بررسی حجم...", url, quality, null)
             }.distinctBy { it.quality }.sortedByDescending {
                 when (it.quality) { "1080P" -> 3; "720P" -> 2; "480P" -> 1; else -> 0 }
@@ -408,7 +435,9 @@ private fun fetchAffiliateLinks(film: Film, onSizes: ((List<DownloadOption>) -> 
                 throw IllegalStateException(message)
             }
             // Show quality choices immediately; check file sizes in parallel after the dialog is visible.
-            mainHandler.post { onResult(MediaLinks(playback, download, options), null) }
+            val resolvedLinks = MediaLinks(playback, download, options)
+            saveMediaLinkCache(context, film, resolvedLinks)
+            mainHandler.post { onResult(resolvedLinks, null) }
             if (options.isNotEmpty() && onSizes != null) {
                 thread {
                     val sized = java.util.Collections.synchronizedList(mutableListOf<DownloadOption>())
@@ -422,6 +451,8 @@ private fun fetchAffiliateLinks(film: Film, onSizes: ((List<DownloadOption>) -> 
                     val ordered = sized.sortedByDescending {
                         when (it.quality) { "1080P" -> 3; "720P" -> 2; "480P" -> 1; else -> 0 }
                     }
+                    val updated = resolvedLinks.copy(downloadOptions = ordered, downloadUrl = ordered.firstOrNull()?.url ?: resolvedLinks.downloadUrl)
+                    saveMediaLinkCache(context, film, updated)
                     mainHandler.post { onSizes(ordered) }
                 }
             }
@@ -617,13 +648,13 @@ fun MetaMovieApp() {
                         onSelectDownload = { option -> try { downloadMovieFile(context, option.url, downloadChoiceTitle); downloadMessage = "دانلود با کیفیت ${option.label} شروع شد." } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }; downloadOptions = emptyList() },
                         onEpisodePlay = { ep ->
                             playLoading = true; playError = null
-                            fetchAffiliateLinks(ep) { links, message ->
+                            fetchAffiliateLinks(context, ep) { links, message ->
                                 playLoading = false
                                 if (links?.streamUrl != null) playingUrl = links.streamUrl
                                 else playError = message ?: "لینک پخش این قسمت در دسترس نیست."
                             }
                         },
-                        onEpisodeDownload = { ep -> fetchAffiliateLinks(ep) { links, message ->
+                        onEpisodeDownload = { ep -> fetchAffiliateLinks(context, ep) { links, message ->
                             if (links?.downloadOptions?.isNotEmpty() == true) {
                                 downloadChoiceTitle = "قسمت ${ep.episode} - ${ep.title}"
                                 downloadOptions = links.downloadOptions
@@ -644,7 +675,7 @@ fun MetaMovieApp() {
                             if (cached?.streamUrl != null) {
                                 playingUrl = cached.streamUrl
                                 playLoading = false
-                            } else fetchAffiliateLinks(chosen!!) { links, message ->
+                            } else fetchAffiliateLinks(context, chosen!!) { links, message ->
                                 playLoading = false
                                 if (links != null) {
                                     mediaLinks = links
@@ -660,7 +691,7 @@ fun MetaMovieApp() {
                                 downloadOptions = cached.downloadOptions
                             } else {
                                 downloadLoading = true; downloadMessage = null
-                                fetchAffiliateLinks(chosen!!, onResult = { links, message ->
+                                fetchAffiliateLinks(context, chosen!!, onResult = { links, message ->
                                     downloadLoading = false
                                     if (links != null) {
                                         mediaLinks = links
@@ -713,7 +744,7 @@ fun MetaMovieApp() {
                             }
                         }
                         else -> LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(filtered, key = { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }) { film -> FilmRow(film, favorites.contains(film.id)) { chosen = film } }
+                            items(filtered, key = { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }) { film -> FilmRow(film, favorites.contains(film.id)) { chosen = film; mediaLinks = readMediaLinkCache(context, film) } }
                             if (filtered.isEmpty()) item { Text("موردی پیدا نشد", color = Muted, modifier = Modifier.padding(24.dp)) }
                             if (loadingMore) item { Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Purple); Spacer(Modifier.width(10.dp)); Text("در حال بارگذاری عناوین قدیمی‌تر...", color = Muted) } }
                             if (olderError != null) item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("تلاش دوباره برای عناوین قدیمی‌تر", color = Purple) } }

@@ -304,7 +304,7 @@ fun MetaMovieApp() {
                     data.forEach { merged["${it.owner}:${it.id}"] = it }
                     films = merged.values.toList()
                     lastSync = now
-                    saveCatalogCache(context, films, lastSync)
+                    saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
                 } else if (films.isEmpty()) error = message
                 loading = false
@@ -318,8 +318,8 @@ fun MetaMovieApp() {
         val nextHours = pageHours + 8760
         fetchCatalog(nextHours) { data, message ->
             if (data != null) {
-                val known = films.mapTo(mutableSetOf()) { it.id }
-                val older = data.filter { known.add(it.id) }
+                val known = films.mapTo(mutableSetOf()) { "${it.owner}:${it.id}" }
+                val older = data.filter { known.add("${it.owner}:${it.id}") }
                 if (older.isEmpty()) hasMore = false else {
                     films = films + older
                     pageHours = nextHours

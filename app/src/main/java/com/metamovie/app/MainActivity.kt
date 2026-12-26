@@ -376,13 +376,23 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
                 }
             }
             scan(json)
-            val videoUrls = urls.filter { (_, u) ->
-                val lower = u.substringBefore("?").lowercase()
-                lower.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|avi|mov|m4v|ts)$"))
+            // Affiliate responses can use signed URLs without a visible file extension.
+            // Keep URLs whose JSON field names indicate a media/download resource as well.
+            val mediaUrls = urls.filter { (path, u) ->
+                val clean = u.substringBefore("?").lowercase()
+                val hasVideoExtension = clean.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|avi|mov|m4v|ts)(/.*)?$"))
+                val keySuggestsMedia = path.contains("download") || path.contains("stream") ||
+                    path.contains("video") || path.contains("media") || path.contains("file") ||
+                    path.endsWith(".url") || path.endsWith(".link")
+                val notImage = !clean.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif|svg)(/.*)?$"))
+                (hasVideoExtension || keySuggestsMedia) && notImage
             }.distinctBy { it.second }
-            val options = videoUrls.filter { (path, u) ->
+            val options = mediaUrls.filter { (path, u) ->
                 val lowerPath = path.lowercase()
-                lowerPath.contains("download") || !u.contains(".m3u8", true) && !u.contains(".mpd", true)
+                !u.contains(".m3u8", true) && !u.contains(".mpd", true) &&
+                    (lowerPath.contains("download") || lowerPath.contains("file") ||
+                        lowerPath.contains("video") || lowerPath.contains("media") ||
+                        !u.substringBefore("?").contains(".m3u8", true))
             }.distinctBy { it.second }.map { (path, url) ->
                 val quality = Regex("(?i)(2160p|1440p|1080p|720p|480p|360p|4k|hd|sd)").find(path + " " + url)?.value?.uppercase()
                     ?: "کیفیت نامشخص"
@@ -390,8 +400,8 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
                 DownloadOption("$quality  •  ${formatBytes(size)}", url, quality, size)
             }
             val download = options.firstOrNull()?.url
-            val playback = videoUrls.firstOrNull { (_, u) -> u.contains(".m3u8", true) || u.contains(".mpd", true) }?.second
-                ?: download ?: videoUrls.firstOrNull()?.second
+            val playback = mediaUrls.firstOrNull { (_, u) -> u.contains(".m3u8", true) || u.contains(".mpd", true) }?.second
+                ?: download ?: mediaUrls.firstOrNull()?.second
             if (playback == null && download == null) {
                 val message = json.optString("message").ifBlank { "آپرا برای این عنوان لینک پخش یا دانلودی برنگرداند." }
                 throw IllegalStateException(message)
@@ -403,21 +413,29 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
     }
 }
 private fun downloadMovieFile(context: android.content.Context, url: String, title: String): Long {
-    val request = android.app.DownloadManager.Request(Uri.parse(url)).apply {
+    val parsed = Uri.parse(url)
+    require(parsed.scheme == "https" || parsed.scheme == "http") { "آدرس دانلود معتبر نیست." }
+    require(!parsed.host.isNullOrBlank()) { "سرور لینک دانلود معتبر نیست." }
+    val request = android.app.DownloadManager.Request(parsed).apply {
         setTitle(title)
         setDescription("دانلود از MetaMovie")
         setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
         setAllowedOverMetered(true)
         setAllowedOverRoaming(false)
+        setMimeType("video/*")
+        val path = parsed.path.orEmpty().lowercase()
         val extension = when {
-            url.substringBefore("?").endsWith(".mkv", true) -> ".mkv"
-            url.substringBefore("?").endsWith(".m4v", true) -> ".m4v"
-            url.substringBefore("?").endsWith(".avi", true) -> ".avi"
-            url.substringBefore("?").endsWith(".mov", true) -> ".mov"
+            path.endsWith(".mkv") -> ".mkv"
+            path.endsWith(".m4v") -> ".m4v"
+            path.endsWith(".avi") -> ".avi"
+            path.endsWith(".mov") -> ".mov"
+            path.endsWith(".webm") -> ".webm"
+            path.endsWith(".ts") -> ".ts"
             else -> ".mp4"
         }
         val safeName = title.replace(Regex("[^A-Za-z0-9\\u0600-\\u06FF _-]"), "_").take(80)
-        setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "MetaMovie/$safeName$extension")
+        // Avoid nested public folders: DownloadManager may reject a missing subdirectory.
+        setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "MetaMovie - $safeName$extension")
     }
     val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
     val id = manager.enqueue(request)
@@ -453,9 +471,15 @@ fun MetaMovieApp() {
     var downloadOptions by remember { mutableStateOf<List<DownloadOption>>(emptyList()) }
     var downloadChoiceTitle by remember { mutableStateOf("") }
     var managedDownloads by remember { mutableStateOf(emptyList<ManagedDownload>()) }
-    BackHandler(enabled = playingUrl != null || chosen != null) {
-        if (playingUrl != null) playingUrl = null
-        else { chosen = null; mediaLinks = null; playError = null; downloadMessage = null; downloadOptions = emptyList() }
+    var showExitDialog by remember { mutableStateOf(false) }
+    BackHandler(enabled = true) {
+        when {
+            downloadOptions.isNotEmpty() -> downloadOptions = emptyList()
+            playingUrl != null -> playingUrl = null
+            chosen != null -> { chosen = null; mediaLinks = null; playError = null; downloadMessage = null; downloadOptions = emptyList() }
+            tab != 0 -> { tab = 0; selected = "همه"; query = "" }
+            else -> showExitDialog = true
+        }
     }
     LaunchedEffect(tab) {
         while (true) { managedDownloads = readManagedDownloads(context); delay(1000) }
@@ -675,6 +699,18 @@ fun MetaMovieApp() {
                         NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Text("▣", fontSize = 22.sp, color = if (tab == 4) Purple else Muted) }, label = { Text("دانلودشده") })
                     }
                 }
+            }
+            if (showExitDialog) {
+                AlertDialog(
+                    onDismissRequest = { showExitDialog = false },
+                    title = { Text("خروج از MetaMovie") },
+                    text = { Text("آیا می‌خواهید از برنامه خارج شوید؟") },
+                    confirmButton = { TextButton(onClick = {
+                        showExitDialog = false
+                        (context as? android.app.Activity)?.finish()
+                    }) { Text("خروج") } },
+                    dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("ادامه استفاده") } }
+                )
             }
         }
     }

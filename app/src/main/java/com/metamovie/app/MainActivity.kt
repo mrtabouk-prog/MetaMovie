@@ -248,31 +248,39 @@ private fun readCatalogCache(context: android.content.Context): CatalogCache? {
     } catch (_: Exception) { null }
 }
 
-private data class MediaLinks(val streamUrl: String?, val downloadUrl: String?)
+private data class DownloadOption(val label: String, val url: String)
+private data class MediaLinks(
+    val streamUrl: String?,
+    val downloadUrl: String?,
+    val downloadOptions: List<DownloadOption> = emptyList()
+)
 
 private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> Unit) {
     thread {
         var connection: HttpURLConnection? = null
         try {
-            // The documented Postman collection/video uses the case-sensitive GetLink route.
+            // Official Upera Affiliate Links method: POST with API ref and traffic=1.
             val contentType = if (film.kind == "فیلم") "movie" else "episode"
-            val mobile = ""
             val params = listOf(
-                "token" to "",
                 "id" to film.uperaId.ifBlank { film.id },
                 "type" to contentType,
-                "mobile" to mobile
+                "ref" to API_REF,
+                "traffic" to "1",
+                "token" to ""
             ).joinToString("&") { (k, v) ->
                 java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")
             }
-            val endpoint = "https://seeko.film/api/v1/ghost/GetLink?$params"
+            val endpoint = "https://seeko.film/api/v1/ghost/get/getaffiliatelinks?$params"
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
+                requestMethod = "POST"
                 connectTimeout = 20000
                 readTimeout = 35000
+                doOutput = true
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "MetaMovie-Android/1.2")
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("User-Agent", "MetaMovie-Android/1.3")
             }
+            connection.outputStream.use { it.write(ByteArray(0)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -282,35 +290,44 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
             }
             val json = JSONObject(body)
             val urls = ArrayList<Pair<String, String>>()
-            fun scan(value: Any?, key: String = "") {
+            fun scan(value: Any?, path: String = "") {
                 when (value) {
                     is JSONObject -> {
                         val keys = value.keys()
-                        while (keys.hasNext()) { val k = keys.next(); scan(value.opt(k), k.lowercase()) }
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            scan(value.opt(k), if (path.isBlank()) k.lowercase() else "$path.${k.lowercase()}")
+                        }
                     }
-                    is JSONArray -> for (i in 0 until value.length()) scan(value.opt(i), key)
-                    is String -> if (value.startsWith("http", true)) urls.add(key to value)
+                    is JSONArray -> for (i in 0 until value.length()) scan(value.opt(i), path)
+                    is String -> if (value.startsWith("http", true)) urls.add(path to value)
                 }
             }
             scan(json)
-            val download = urls.firstOrNull { (k, u) ->
-                k.contains("download") || u.substringBefore("?").matches(Regex("(?i).*\\.(mp4|mkv|avi|mov|m4v)$"))
-            }?.second
-            val playback = urls.firstOrNull { (k, u) ->
-                k.contains("stream") || k.contains("play") || k.contains("watch") ||
-                    u.contains(".m3u8", true) || u.contains(".mpd", true)
-            }?.second ?: download ?: urls.firstOrNull()?.second
+            val videoUrls = urls.filter { (_, u) ->
+                val lower = u.substringBefore("?").lowercase()
+                lower.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|avi|mov|m4v|ts)$"))
+            }.distinctBy { it.second }
+            val options = videoUrls.filter { (path, u) ->
+                val lowerPath = path.lowercase()
+                lowerPath.contains("download") || !u.contains(".m3u8", true) && !u.contains(".mpd", true)
+            }.mapIndexed { index, (path, url) ->
+                val quality = Regex("(?i)(2160p|1440p|1080p|720p|480p|360p|4k|hd|sd)").find(path + " " + url)?.value
+                DownloadOption(quality ?: if (videoUrls.size == 1) "کیفیت موجود" else "نسخه ${index + 1}", url)
+            }.distinctBy { it.url }
+            val download = options.firstOrNull()?.url
+            val playback = videoUrls.firstOrNull { (_, u) -> u.contains(".m3u8", true) || u.contains(".mpd", true) }?.second
+                ?: download ?: videoUrls.firstOrNull()?.second
             if (playback == null && download == null) {
-                val message = json.optString("message").ifBlank { "آپرا لینک پخش یا دانلودی برای این عنوان برنگرداند." }
+                val message = json.optString("message").ifBlank { "آپرا برای این عنوان لینک پخش یا دانلودی برنگرداند." }
                 throw IllegalStateException(message)
             }
-            mainHandler.post { onResult(MediaLinks(playback, download), null) }
+            mainHandler.post { onResult(MediaLinks(playback, download, options), null) }
         } catch (e: Exception) {
             mainHandler.post { onResult(null, e.message ?: "دریافت لینک ناموفق بود") }
         } finally { connection?.disconnect() }
     }
 }
-
 private fun downloadMovieFile(context: android.content.Context, url: String, title: String): Long {
     val request = android.app.DownloadManager.Request(Uri.parse(url)).apply {
         setTitle(title)

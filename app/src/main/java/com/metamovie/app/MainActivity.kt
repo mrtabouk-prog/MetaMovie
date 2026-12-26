@@ -549,7 +549,7 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, onEpisodeDownload: (Film) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
             IconButton(onClick = onFavorite) { Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "علاقه‌مندی", tint = Purple) }

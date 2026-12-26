@@ -56,6 +56,7 @@ jobs:
                       try:
                           result=json.loads(body)
                           print("BODY_KEYS=",list(result.keys())[:20],"MESSAGE=",str(result.get("message") or result.get("error") or "")[:250])
+                          print("DATA_SAMPLE_JSON=",json.dumps(result.get("data"),ensure_ascii=False)[:6000])
                           links=result.get("links")
                           if isinstance(links,dict):
                               print("LINK_KEYS=",list(links.keys())[:20])

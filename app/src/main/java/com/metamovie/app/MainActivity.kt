@@ -410,9 +410,10 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
             val mediaUrls = urls.filter { (path, u) ->
                 val clean = u.substringBefore("?").lowercase()
                 val hasVideoExtension = clean.matches(Regex(".*\\.(m3u8|mpd|mp4|mkv|avi|mov|m4v|webm|ts)(/.*)?$"))
+                val hasQualityMarker = Regex("(?<![0-9])(1080|720|480)\\s*p?(?![0-9])").containsMatchIn(normalizeDigits(path))
                 val keySuggestsMedia = path.contains("download") || path.contains("stream") ||
                     path.contains("video") || path.contains("media") || path.contains("file") ||
-                    path.contains("quality") || path.contains("resolution") ||
+                    path.contains("quality") || path.contains("resolution") || hasQualityMarker ||
                     path.endsWith(".url") || path.endsWith(".link")
                 val notImage = !clean.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif|svg)(/.*)?$"))
                 (hasVideoExtension || keySuggestsMedia) && notImage
@@ -427,7 +428,8 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
             }.distinctBy { it.quality }.sortedByDescending {
                 when (it.quality) { "1080P" -> 3; "720P" -> 2; "480P" -> 1; else -> 0 }
             }
-            val download = options.firstOrNull()?.url
+            val directDownload = mediaUrls.firstOrNull { (_, u) -> !u.contains(".m3u8", true) && !u.contains(".mpd", true) }?.second
+            val download = options.firstOrNull()?.url ?: directDownload
             val playback = mediaUrls.firstOrNull { (_, u) -> u.contains(".m3u8", true) || u.contains(".mpd", true) }?.second
                 ?: download ?: mediaUrls.firstOrNull()?.second
             if (playback == null && download == null) {
@@ -485,7 +487,7 @@ private fun startFirstRunWarmup(context: android.content.Context, firstBatch: Li
         val all = archive ?: return@thread
         mainHandler.post { onFullCatalog(all) }
         // Continue in the background. The cache is persistent; a later app launch resumes missing entries.
-        prefetchMediaLinksBlocking(context, displayCatalog(all))
+        prefetchMediaLinksBlocking(context, all)
     }
 }
 
@@ -630,7 +632,7 @@ fun MetaMovieApp() {
                         saveCatalogCache(context, films, lastSync, pageHours)
                     }
                 } else {
-                    thread { prefetchMediaLinksBlocking(context, displayCatalog(films)) }
+                    thread { prefetchMediaLinksBlocking(context, films) }
                 }
             }
         }
@@ -739,6 +741,9 @@ fun MetaMovieApp() {
                             if (cached?.downloadOptions?.isNotEmpty() == true) {
                                 downloadChoiceTitle = chosen!!.title
                                 downloadOptions = cached.downloadOptions
+                            } else if (cached?.downloadUrl != null) {
+                                try { downloadMovieFile(context, cached.downloadUrl, chosen!!.title); downloadMessage = "لینک دانلود مستقیم دریافت شد و دانلود آغاز شد." }
+                                catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
                             } else {
                                 downloadLoading = true; downloadMessage = null
                                 fetchAffiliateLinks(context, chosen!!, onResult = { links, message ->
@@ -748,7 +753,10 @@ fun MetaMovieApp() {
                                         if (links.downloadOptions.isNotEmpty()) {
                                             downloadChoiceTitle = chosen!!.title
                                             downloadOptions = links.downloadOptions
-                                        } else downloadMessage = "آپرا برای این عنوان لینک دانلود با کیفیت‌های ۴۸۰، ۷۲۰ یا ۱۰۸۰ ارائه نکرد."
+                                        } else if (links.downloadUrl != null) {
+                                            try { downloadMovieFile(context, links.downloadUrl, chosen!!.title); downloadMessage = "لینک دانلود مستقیم دریافت شد و دانلود آغاز شد." }
+                                            catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
+                                        } else downloadMessage = "آپرا برای این عنوان لینک دانلودی برنگرداند؛ ممکن است فقط لینک پخش آنلاین موجود باشد."
                                     } else downloadMessage = message
                                 }, onSizes = { sized ->
                                     mediaLinks = mediaLinks?.copy(downloadOptions = sized, downloadUrl = sized.firstOrNull()?.url)

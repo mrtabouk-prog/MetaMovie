@@ -348,13 +348,15 @@ fun MetaMovieApp() {
         hasMore = true
         olderError = null
         val now = System.currentTimeMillis()
+        val fullArchiveHours = 8760
         if (films.isEmpty()) {
             loading = true
-            pageHours = 24
-            fetchCatalog(pageHours) { data, message ->
+            pageHours = fullArchiveHours
+            fetchCatalog(fullArchiveHours) { data, message ->
                 if (data != null) {
                     films = data.distinctBy { "${it.owner}:${it.id}" }
                     lastSync = now
+                    pageHours = fullArchiveHours
                     saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
                 } else error = message
@@ -364,19 +366,38 @@ fun MetaMovieApp() {
             loading = false
             syncing = true
             val hoursSinceSync = if (lastSync <= 0L) 24 else
-                (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, 8760)
-            fetchNewTitles(hoursSinceSync) { data, message ->
-                if (data != null) {
-                    val merged = LinkedHashMap<String, Film>()
-                    films.forEach { merged["${it.owner}:${it.id}"] = it }
-                    data.forEach { merged["${it.owner}:${it.id}"] = it }
-                    films = merged.values.toList()
+                (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, fullArchiveHours)
+            fetchNewTitles(hoursSinceSync) { newData, newMessage ->
+                val merged = LinkedHashMap<String, Film>()
+                films.forEach { merged["${it.owner}:${it.id}"] = it }
+                newData.orEmpty().forEach { merged["${it.owner}:${it.id}"] = it }
+                films = merged.values.toList()
+                if (newData != null) {
                     lastSync = now
-                    saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
-                } else error = message
-                loading = false
-                syncing = false
+                } else error = newMessage
+
+                // Older app installs may only have cached the first 24 hours.
+                // Backfill the archive once in the background without blocking cached content.
+                if (pageHours < fullArchiveHours) {
+                    fetchCatalog(fullArchiveHours) { archiveData, archiveMessage ->
+                        if (archiveData != null) {
+                            val all = LinkedHashMap<String, Film>()
+                            films.forEach { all["${it.owner}:${it.id}"] = it }
+                            archiveData.forEach { all["${it.owner}:${it.id}"] = it }
+                            films = all.values.toList()
+                            pageHours = fullArchiveHours
+                            saveCatalogCache(context, films, lastSync, pageHours)
+                        } else if (error == null) {
+                            error = archiveMessage ?: "دریافت آرشیو قدیمی‌تر ناموفق بود"
+                        }
+                        saveCatalogCache(context, films, lastSync, pageHours)
+                        syncing = false
+                    }
+                } else {
+                    saveCatalogCache(context, films, lastSync, pageHours)
+                    syncing = false
+                }
             }
         }
     }

@@ -258,10 +258,8 @@ private data class ManagedDownload(val id: Long, val title: String, val status: 
 
 private fun formatBytes(bytes: Long?): String {
     if (bytes == null || bytes <= 0L) return "حجم نامشخص"
-    val units = listOf("B", "KB", "MB", "GB", "TB")
-    var value = bytes.toDouble(); var unit = 0
-    while (value >= 1024 && unit < units.lastIndex) { value /= 1024.0; unit++ }
-    return String.format(java.util.Locale.US, if (unit == 0) "%.0f %s" else "%.1f %s", value, units[unit])
+    val megabytes = kotlin.math.round(bytes.toDouble() / (1024.0 * 1024.0)).toLong()
+    return "$megabytes مگابایت"
 }
 
 private fun inspectRemoteSize(url: String): Long? {
@@ -324,7 +322,7 @@ private data class MediaLinks(
     val downloadOptions: List<DownloadOption> = emptyList()
 )
 
-private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> Unit) {
+private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> Unit, onSizes: ((List<DownloadOption>) -> Unit)? = null) {
     thread {
         var connection: HttpURLConnection? = null
         try {
@@ -342,8 +340,8 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
             val endpoint = "https://seeko.film/api/v1/ghost/get/getaffiliatelinks?$params"
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 20000
-                readTimeout = 35000
+                connectTimeout = 10000
+                readTimeout = 20000
                 doOutput = true
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -395,11 +393,12 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
                     (lowerPath.contains("download") || lowerPath.contains("file") ||
                         lowerPath.contains("video") || lowerPath.contains("media") ||
                         !u.substringBefore("?").contains(".m3u8", true))
-            }.distinctBy { it.second }.map { (path, url) ->
-                val quality = Regex("(?i)(2160p|1440p|1080p|720p|480p|360p|4k|hd|sd)").find(path + " " + url)?.value?.uppercase()
-                    ?: "کیفیت نامشخص"
-                val size = inspectRemoteSize(url)
-                DownloadOption("$quality  •  ${formatBytes(size)}", url, quality, size)
+            }.distinctBy { it.second }.mapNotNull { (path, url) ->
+                val quality = Regex("(?i)(1080p|720p|480p)").find(path + " " + url)?.value?.uppercase()
+                    ?: return@mapNotNull null
+                DownloadOption("$quality  •  در حال بررسی حجم...", url, quality, null)
+            }.distinctBy { it.quality }.sortedByDescending {
+                when (it.quality) { "1080P" -> 3; "720P" -> 2; "480P" -> 1; else -> 0 }
             }
             val download = options.firstOrNull()?.url
             val playback = mediaUrls.firstOrNull { (_, u) -> u.contains(".m3u8", true) || u.contains(".mpd", true) }?.second
@@ -408,7 +407,24 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
                 val message = json.optString("message").ifBlank { "آپرا برای این عنوان لینک پخش یا دانلودی برنگرداند." }
                 throw IllegalStateException(message)
             }
+            // Show quality choices immediately; check file sizes in parallel after the dialog is visible.
             mainHandler.post { onResult(MediaLinks(playback, download, options), null) }
+            if (options.isNotEmpty() && onSizes != null) {
+                thread {
+                    val sized = java.util.Collections.synchronizedList(mutableListOf<DownloadOption>())
+                    val workers = options.map { option ->
+                        thread {
+                            val size = inspectRemoteSize(option.url)
+                            sized.add(option.copy(label = "${option.quality}  •  ${formatBytes(size)}", sizeBytes = size))
+                        }
+                    }
+                    workers.forEach { it.join() }
+                    val ordered = sized.sortedByDescending {
+                        when (it.quality) { "1080P" -> 3; "720P" -> 2; "480P" -> 1; else -> 0 }
+                    }
+                    mainHandler.post { onSizes(ordered) }
+                }
+            }
         } catch (e: Exception) {
             mainHandler.post { onResult(null, e.message ?: "دریافت لینک ناموفق بود") }
         } finally { connection?.disconnect() }
@@ -644,16 +660,19 @@ fun MetaMovieApp() {
                                 downloadOptions = cached.downloadOptions
                             } else {
                                 downloadLoading = true; downloadMessage = null
-                                fetchAffiliateLinks(chosen!!) { links, message ->
+                                fetchAffiliateLinks(chosen!!, onResult = { links, message ->
                                     downloadLoading = false
                                     if (links != null) {
                                         mediaLinks = links
                                         if (links.downloadOptions.isNotEmpty()) {
                                             downloadChoiceTitle = chosen!!.title
                                             downloadOptions = links.downloadOptions
-                                        } else downloadMessage = "آپرا برای این عنوان لینک دانلود مستقیم ارائه نکرد."
+                                        } else downloadMessage = "آپرا برای این عنوان لینک دانلود با کیفیت‌های ۴۸۰، ۷۲۰ یا ۱۰۸۰ ارائه نکرد."
                                     } else downloadMessage = message
-                                }
+                                }, onSizes = { sized ->
+                                    mediaLinks = mediaLinks?.copy(downloadOptions = sized, downloadUrl = sized.firstOrNull()?.url)
+                                    downloadOptions = sized
+                                })
                             }
                         })
                 } else Column(Modifier.fillMaxSize()) {

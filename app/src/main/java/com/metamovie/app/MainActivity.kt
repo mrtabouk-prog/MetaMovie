@@ -92,7 +92,7 @@ private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
             connection = (URL(CATALOG_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15000
-                readTimeout = 25000
+                readTimeout = 60000
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "MetaMovie-Android/1.0")
             }

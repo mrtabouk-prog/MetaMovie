@@ -224,7 +224,7 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
                 .put("dubbed",f.dubbed).put("subtitle",f.subtitle).put("country",f.country))
         }
         val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
-            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",4)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",5)
         context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
             it.write(cache.toString().toByteArray(Charsets.UTF_8))
         }
@@ -577,7 +577,7 @@ fun MetaMovieApp() {
         hasMore = true
         olderError = null
         val now = System.currentTimeMillis()
-        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 4) {
+        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 5) {
             // Safer initial load: limit the response to the most recent 30 days to avoid oversized JSON and memory pressure.
             loading = films.isEmpty()
             syncing = films.isNotEmpty()
@@ -619,6 +619,19 @@ fun MetaMovieApp() {
                 } else error = newMessage
                 saveCatalogCache(context, films, lastSync, pageHours)
                 syncing = false
+                if (pageHours < 87600) {
+                    startFirstRunWarmup(context, films) { archive ->
+                        val complete = LinkedHashMap<String, Film>()
+                        films.forEach { complete["${it.owner}:${it.id}"] = it }
+                        archive.forEach { complete["${it.owner}:${it.id}"] = it }
+                        films = complete.values.toList()
+                        pageHours = 87600
+                        hasMore = false
+                        saveCatalogCache(context, films, lastSync, pageHours)
+                    }
+                } else {
+                    thread { prefetchMediaLinksBlocking(context, displayCatalog(films)) }
+                }
             }
         }
     }

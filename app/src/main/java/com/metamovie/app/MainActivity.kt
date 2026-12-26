@@ -92,64 +92,120 @@ private fun imageUrl(file: String, backdrop: Boolean = false): String {
     return if (base.isBlank()) "" else base + file.trimStart('/')
 }
 
-private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) {
+private fun newTitlesUrl(hours: Int) = "https://seeko.film/api/v1/get/getNewTitles?sort_by=updated_at&age=&lang=&country=&f_type=&traffic=1&limitbyhour=" + hours + "&imdb="
+
+private fun parseCatalog(root: JSONObject): List<Film> {
+    val data = root.optJSONObject("data") ?: JSONObject()
+    val cdnValue = data.optJSONObject("cdn") ?: root.optJSONObject("cdn")
+    cdnPosterBase = cdnValue?.optString("poster")?.takeIf { it.isNotBlank() && it != "null" } ?: cdnPosterBase
+    cdnBackdropBase = cdnValue?.optString("backdrop")?.takeIf { it.isNotBlank() && it != "null" } ?: cdnPosterBase
+    if (root.optString("status") != "success") throw IllegalStateException(root.optString("message", "پاسخ نامعتبر از آپرا"))
+    val rows = data.optJSONObject("all_titles")?.optJSONArray("data")
+        ?: data.optJSONObject("new_titles")?.optJSONArray("data")
+        ?: data.optJSONObject("titles")?.optJSONArray("data")
+        ?: data.optJSONArray("data")
+        ?: run {
+            var found: JSONArray? = null
+            val keys = data.keys()
+            while (keys.hasNext() && found == null) {
+                val value = data.opt(keys.next())
+                if (value is JSONObject) found = value.optJSONArray("data")
+                if (value is JSONArray) found = value
+            }
+            found
+        } ?: throw IllegalStateException("ساختار اطلاعات دریافتی قابل شناسایی نیست")
+    val result = ArrayList<Film>()
+    for (i in 0 until rows.length()) {
+        val item = rows.optJSONObject(i) ?: continue
+        val type = item.optString("type")
+        if (type != "movie" && type != "episode") continue
+        val title = item.optString("name_fa").takeIf { it.isNotBlank() && it != "null" } ?: item.optString("name")
+        result += Film(
+            id = item.optString("id"), title = title, originalTitle = item.optString("name"),
+            kind = if (type == "movie") "فیلم" else "قسمت سریال",
+            year = item.optString("year").takeIf { it != "0" } ?: "—",
+            genre = item.optString("genre").replace(",", "، ").ifBlank { "بدون ژانر" },
+            description = item.optString("overview_fa").takeIf { it.isNotBlank() && it != "null" }
+                ?: item.optString("overview").ifBlank { "توضیحی برای این عنوان ثبت نشده است." },
+            rating = item.opt("rate")?.toString()?.takeIf { it != "null" } ?: "—",
+            runtime = item.opt("exact_runtime")?.toString()?.takeIf { it != "null" } ?: "—",
+            posterFile = item.optString("poster"), backdropFile = item.optString("backdrop"),
+            owner = item.optString("owner"), uperaId = item.optString("upera"),
+            seriesId = item.optString("series_id"), season = item.optString("season_number"),
+            episode = item.optString("episode_number"), dubbed = item.optInt("dubbed") == 1,
+            subtitle = item.optInt("subbed") == 1
+        )
+    }
+    return result
+}
+
+private fun requestCatalog(url: String, onResult: (List<Film>?, String?) -> Unit) {
     thread {
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(catalogUrl(hours)).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 15000
-                readTimeout = 60000
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 15000; readTimeout = 60000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "MetaMovie-Android/1.0")
+                setRequestProperty("User-Agent", "MetaMovie-Android/1.1")
             }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             if (code !in 200..299) throw IllegalStateException("خطای سرور: $code")
-            val root = JSONObject(body)
-            val cdnValue = root.optJSONObject("data")?.optJSONObject("cdn") ?: root.optJSONObject("cdn")
-            cdnPosterBase = cdnValue?.optString("poster")?.takeIf { it.isNotBlank() && it != "null" } ?: ""
-            cdnBackdropBase = cdnValue?.optString("backdrop")?.takeIf { it.isNotBlank() && it != "null" } ?: cdnPosterBase
-            if (root.optString("status") != "success") throw IllegalStateException(root.optString("message", "پاسخ نامعتبر از آپرا"))
-            val rows = root.optJSONObject("data")?.optJSONObject("all_titles")?.optJSONArray("data")
-                ?: throw IllegalStateException("ساختار اطلاعات دریافتی قابل شناسایی نیست")
-            val result = ArrayList<Film>()
-            for (i in 0 until rows.length()) {
-                val item = rows.optJSONObject(i) ?: continue
-                val type = item.optString("type")
-                if (type != "movie" && type != "episode") continue
-                val title = item.optString("name_fa").takeIf { it.isNotBlank() && it != "null" } ?: item.optString("name")
-                val original = item.optString("name")
-                result += Film(
-                    id = item.optString("id"),
-                    title = title,
-                    originalTitle = original,
-                    kind = if (type == "movie") "فیلم" else "قسمت سریال",
-                    year = item.optString("year").takeIf { it != "0" } ?: "—",
-                    genre = item.optString("genre").replace(",", "، ").ifBlank { "بدون ژانر" },
-                    description = item.optString("overview_fa").takeIf { it.isNotBlank() && it != "null" }
-                        ?: item.optString("overview").ifBlank { "توضیحی برای این عنوان ثبت نشده است." },
-                    rating = item.opt("rate")?.toString()?.takeIf { it != "null" } ?: "—",
-                    runtime = item.opt("exact_runtime")?.toString()?.takeIf { it != "null" } ?: "—",
-                    posterFile = item.optString("poster"),
-                    backdropFile = item.optString("backdrop"),
-                    owner = item.optString("owner"),
-                    uperaId = item.optString("upera"),
-                    seriesId = item.optString("series_id"),
-                    season = item.optString("season_number"),
-                    episode = item.optString("episode_number"),
-                    dubbed = item.optInt("dubbed") == 1,
-                    subtitle = item.optInt("subbed") == 1
-                )
-            }
+            val result = parseCatalog(JSONObject(body))
             mainHandler.post { onResult(result, null) }
         } catch (e: Exception) {
             mainHandler.post { onResult(null, e.message ?: "ارتباط با آپرا برقرار نشد") }
-        } finally {
-            connection?.disconnect()
-        }
+        } finally { connection?.disconnect() }
     }
+}
+
+private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
+    requestCatalog(catalogUrl(hours), onResult)
+
+private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
+    requestCatalog(newTitlesUrl(hours.coerceIn(24, 8760)), onResult)
+
+private data class CatalogCache(val films: List<Film>, val lastSync: Long)
+
+private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long) {
+    try {
+        val rows = JSONArray()
+        films.forEach { f ->
+            rows.put(JSONObject().put("id",f.id).put("title",f.title).put("originalTitle",f.originalTitle)
+                .put("kind",f.kind).put("year",f.year).put("genre",f.genre).put("description",f.description)
+                .put("rating",f.rating).put("runtime",f.runtime).put("posterFile",f.posterFile)
+                .put("backdropFile",f.backdropFile).put("owner",f.owner).put("uperaId",f.uperaId)
+                .put("seriesId",f.seriesId).put("season",f.season).put("episode",f.episode)
+                .put("dubbed",f.dubbed).put("subtitle",f.subtitle))
+        }
+        val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync)
+        context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
+            it.write(cache.toString().toByteArray(Charsets.UTF_8))
+        }
+    } catch (_: Exception) { }
+}
+
+private fun readCatalogCache(context: android.content.Context): CatalogCache? {
+    return try {
+        val file = context.getFileStreamPath("metamovie_catalog_cache.json")
+        if (!file.exists()) return null
+        val root = JSONObject(context.openFileInput("metamovie_catalog_cache.json").bufferedReader().use { it.readText() })
+        cdnPosterBase = root.optString("posterCdn")
+        cdnBackdropBase = root.optString("backdropCdn", cdnPosterBase).ifBlank { cdnPosterBase }
+        val rows = root.optJSONArray("films") ?: return null
+        val films = ArrayList<Film>()
+        for (i in 0 until rows.length()) {
+            val x = rows.optJSONObject(i) ?: continue
+            films += Film(x.optString("id"),x.optString("title"),x.optString("originalTitle"),
+                x.optString("kind"),x.optString("year"),x.optString("genre"),x.optString("description"),
+                x.optString("rating"),x.optString("runtime"),x.optString("posterFile"),x.optString("backdropFile"),
+                x.optString("owner"),x.optString("uperaId"),x.optString("seriesId"),x.optString("season"),
+                x.optString("episode"),x.optBoolean("dubbed"),x.optBoolean("subtitle"))
+        }
+        CatalogCache(films,root.optLong("lastSync",0L))
+    } catch (_: Exception) { null }
 }
 
 private fun fetchAffiliateLink(film: Film, onResult: (String?, String?) -> Unit) {

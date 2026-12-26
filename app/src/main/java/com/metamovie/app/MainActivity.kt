@@ -224,7 +224,7 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
                 .put("dubbed",f.dubbed).put("subtitle",f.subtitle).put("country",f.country))
         }
         val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
-            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",5)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",6)
         context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
             it.write(cache.toString().toByteArray(Charsets.UTF_8))
         }
@@ -561,7 +561,7 @@ private fun downloadMovieFile(context: android.content.Context, url: String, tit
 fun MetaMovieApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val initialCache = remember(context) { readCatalogCache(context) }
-    var films by remember { mutableStateOf(initialCache?.films ?: emptyList()) }
+    var films by remember { mutableStateOf(if (initialCache?.catalogVersion == 6) initialCache.films else emptyList()) }
     var lastSync by remember { mutableLongStateOf(initialCache?.lastSync ?: 0L) }
     var loading by remember { mutableStateOf(initialCache == null) }
     var syncing by remember { mutableStateOf(initialCache != null) }
@@ -613,29 +613,18 @@ fun MetaMovieApp() {
         hasMore = true
         olderError = null
         val now = System.currentTimeMillis()
-        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 5) {
+        if (films.isEmpty()) {
             // Safer initial load: limit the response to the most recent 30 days to avoid oversized JSON and memory pressure.
             loading = films.isEmpty()
             syncing = films.isNotEmpty()
             fetchCatalog(720) { allData, message ->
                 if (allData != null) {
-                    val merged = LinkedHashMap<String, Film>()
-                    films.forEach { merged["${it.owner}:${it.id}"] = it }
-                    allData.forEach { merged["${it.owner}:${it.id}"] = it }
-                    films = merged.values.toList()
+                    films = allData.distinctBy { "${it.owner}:${it.id}" }
                     lastSync = now
                     pageHours = 720
+                    hasMore = true
                     saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
-                    startFirstRunWarmup(context, allData) { archive ->
-                        val complete = LinkedHashMap<String, Film>()
-                        films.forEach { complete["${it.owner}:${it.id}"] = it }
-                        archive.forEach { complete["${it.owner}:${it.id}"] = it }
-                        films = complete.values.toList()
-                        pageHours = 87600
-                        hasMore = false
-                        saveCatalogCache(context, films, lastSync, pageHours)
-                    }
                 } else if (films.isEmpty()) error = message
                 loading = false
                 syncing = false
@@ -655,19 +644,7 @@ fun MetaMovieApp() {
                 } else error = newMessage
                 saveCatalogCache(context, films, lastSync, pageHours)
                 syncing = false
-                if (pageHours < 87600) {
-                    startFirstRunWarmup(context, films) { archive ->
-                        val complete = LinkedHashMap<String, Film>()
-                        films.forEach { complete["${it.owner}:${it.id}"] = it }
-                        archive.forEach { complete["${it.owner}:${it.id}"] = it }
-                        films = complete.values.toList()
-                        pageHours = 87600
-                        hasMore = false
-                        saveCatalogCache(context, films, lastSync, pageHours)
-                    }
-                } else {
-                    thread { prefetchMediaLinksBlocking(context, films) }
-                }
+                hasMore = pageHours < 87600
             }
         }
     }
@@ -689,7 +666,6 @@ fun MetaMovieApp() {
                 films = merged.values.toList()
                 pageHours = nextHours
                 saveCatalogCache(context, films, lastSync, pageHours)
-                val addedCount = films.size - previousCount
                 hasMore = nextHours < 87600
                 loadingMore = false
             }

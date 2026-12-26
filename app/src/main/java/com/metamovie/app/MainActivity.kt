@@ -56,7 +56,7 @@ private val mainHandler = Handler(Looper.getMainLooper())
 private var cdnPosterBase = ""
 private var cdnBackdropBase = ""
 private const val API_REF = "6491064"
-private fun catalogUrl(hours: Int) = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=${hours.coerceIn(24, 720)}"
+private fun catalogUrl(hours: Int) = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=${hours.coerceIn(24, 87600)}"
 
 data class Film(
     val id: String,
@@ -244,7 +244,7 @@ private fun readCatalogCache(context: android.content.Context): CatalogCache? {
                 x.optString("owner"),x.optString("uperaId"),x.optString("seriesId"),x.optString("season"),
                 x.optString("episode"),x.optBoolean("dubbed"),x.optBoolean("subtitle"))
         }
-        CatalogCache(films,root.optLong("lastSync",0L),root.optInt("pageHours",8760),root.optInt("catalogVersion",0))
+        CatalogCache(films,root.optLong("lastSync",0L),root.optInt("pageHours",720),root.optInt("catalogVersion",0))
     } catch (_: Exception) { null }
 }
 
@@ -262,7 +262,7 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
             // Official Upera Affiliate Links method: POST with API ref and traffic=1.
             val contentType = if (film.kind == "فیلم") "movie" else "episode"
             val params = listOf(
-                "id" to film.uperaId.ifBlank { film.id },
+                "id" to film.id,
                 "type" to contentType,
                 "ref" to API_REF,
                 "traffic" to "1",
@@ -285,7 +285,12 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                val detail = try { JSONObject(body).optString("message") } catch (_: Exception) { "" }
+                val detail = try {
+                    val errorJson = JSONObject(body)
+                    val message = errorJson.optString("message").takeIf { it.isNotBlank() && it != "null" }
+                    val errors = errorJson.opt("errors")?.toString()?.take(350)
+                    listOfNotNull(message, errors).joinToString(" | ")
+                } catch (_: Exception) { body.take(350) }
                 throw IllegalStateException(if (detail.isNotBlank()) "آپرا: $detail (کد $code)" else "خطای دریافت لینک از آپرا: $code")
             }
             val json = JSONObject(body)
@@ -358,7 +363,7 @@ fun MetaMovieApp() {
     var loading by remember { mutableStateOf(initialCache == null) }
     var syncing by remember { mutableStateOf(initialCache != null) }
     var loadingMore by remember { mutableStateOf(false) }
-    var pageHours by remember { mutableIntStateOf(if (initialCache != null && initialCache.films.size <= 2 && initialCache.pageHours >= 8760) 24 else (initialCache?.pageHours ?: 24)) }
+    var pageHours by remember { mutableIntStateOf(if (initialCache != null && initialCache.films.size <= 2 && initialCache.pageHours >= 8760) 24 else (initialCache?.pageHours ?: 720)) }
     var hasMore by remember { mutableStateOf(false) }
     var olderError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -425,7 +430,30 @@ fun MetaMovieApp() {
             }
         }
     }
-    fun loadOlder() { hasMore = false }
+    fun loadOlder() {
+        if (loadingMore || !hasMore || tab != 0 || query.isNotBlank() || selected != "همه") return
+        val nextHours = (pageHours + 720).coerceAtMost(87600)
+        if (nextHours <= pageHours) { hasMore = false; return }
+        loadingMore = true
+        olderError = null
+        fetchCatalog(nextHours) { olderData, message ->
+            if (olderData == null) {
+                olderError = message ?: "دریافت بخش بعدی آرشیو ناموفق بود."
+                loadingMore = false
+            } else {
+                val merged = LinkedHashMap<String, Film>()
+                films.forEach { merged["${it.owner}:${it.id}"] = it }
+                olderData.forEach { merged["${it.owner}:${it.id}"] = it }
+                val previousCount = films.size
+                films = merged.values.toList()
+                pageHours = nextHours
+                saveCatalogCache(context, films, lastSync, pageHours)
+                val addedCount = films.size - previousCount
+                hasMore = addedCount > 0 && nextHours < 87600
+                loadingMore = false
+            }
+        }
+    }
     LaunchedEffect(Unit) { load() }
 
     val categories = listOf("همه", "فیلم", "سریال", "اکشن", "درام", "کمدی", "معمایی", "علمی‌تخیلی")

@@ -212,39 +212,90 @@ private fun readCatalogCache(context: android.content.Context): CatalogCache? {
     } catch (_: Exception) { null }
 }
 
-private fun fetchAffiliateLink(film: Film, onResult: (String?, String?) -> Unit) {
+private data class MediaLinks(val streamUrl: String?, val downloadUrl: String?)
+
+private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> Unit) {
     thread {
+        var connection: HttpURLConnection? = null
         try {
-            val contentId = film.id
             val contentType = if (film.kind == "فیلم") "movie" else "episode"
-            val endpoint = "https://seeko.film/api/v1/ghost/GetLink?token=&id=" +
-                java.net.URLEncoder.encode(contentId, "UTF-8") + "&type=" + contentType + "&mobile="
-            val connection = URL(endpoint).openConnection() as HttpURLConnection
-            connection.connectTimeout = 15000
-            connection.readTimeout = 25000
-            connection.setRequestProperty("Accept", "application/json")
+            val params = listOf(
+                "id" to film.id,
+                "type" to contentType,
+                "ref" to API_REF,
+                "traffic" to "1",
+                "token" to ""
+            ).joinToString("&") { (k, v) ->
+                java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")
+            }
+            val endpoint = "https://seeko.film/api/v1/ghost/get/getaffiliateLinks?$params"
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 20000
+                readTimeout = 35000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("User-Agent", "MetaMovie-Android/1.2")
+            }
+            connection.outputStream.use { it.write(ByteArray(0)) }
             val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                .bufferedReader(Charsets.UTF_8).use { it.readText() }
-            connection.disconnect()
-            if (code !in 200..299) error("خطای دریافت لینک: $code")
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = try { JSONObject(body).optString("message") } catch (_: Exception) { "" }
+                throw IllegalStateException(if (detail.isNotBlank()) "آپرا: $detail (کد $code)" else "خطای دریافت لینک از آپرا: $code")
+            }
             val json = JSONObject(body)
-            val links = ArrayList<String>()
+            val urls = ArrayList<Pair<String, String>>()
             fun scan(value: Any?, key: String = "") {
                 when (value) {
-                    is JSONObject -> { val keys = value.keys(); while (keys.hasNext()) { val k = keys.next(); scan(value.opt(k), k.lowercase()) } }
+                    is JSONObject -> {
+                        val keys = value.keys()
+                        while (keys.hasNext()) { val k = keys.next(); scan(value.opt(k), k.lowercase()) }
+                    }
                     is JSONArray -> for (i in 0 until value.length()) scan(value.opt(i), key)
-                    is String -> if (value.startsWith("http") && (key.contains("url") || key.contains("link") || key.contains("stream") || key.contains("play") || key.contains("file"))) links.add(value)
+                    is String -> if (value.startsWith("http", true)) urls.add(key to value)
                 }
             }
             scan(json)
-            val link = links.firstOrNull { it.contains(".m3u8") || it.contains(".mp4") } ?: links.firstOrNull()
-            if (link == null) error(json.optString("message", "برای این عنوان لینک پخش رایگان ارائه نشده است"))
-            mainHandler.post { onResult(link, null) }
+            val download = urls.firstOrNull { (k, u) ->
+                k.contains("download") || u.substringBefore("?").matches(Regex("(?i).*\\.(mp4|mkv|avi|mov|m4v)$"))
+            }?.second
+            val playback = urls.firstOrNull { (k, u) ->
+                k.contains("stream") || k.contains("play") || k.contains("watch") ||
+                    u.contains(".m3u8", true) || u.contains(".mpd", true)
+            }?.second ?: download ?: urls.firstOrNull()?.second
+            if (playback == null && download == null) {
+                val message = json.optString("message").ifBlank { "آپرا برای این عنوان لینک رایگان برنگرداند." }
+                throw IllegalStateException(message)
+            }
+            mainHandler.post { onResult(MediaLinks(playback, download), null) }
         } catch (e: Exception) {
-            mainHandler.post { onResult(null, e.message ?: "دریافت لینک پخش ناموفق بود") }
-        }
+            mainHandler.post { onResult(null, e.message ?: "دریافت لینک ناموفق بود") }
+        } finally { connection?.disconnect() }
     }
+}
+
+private fun downloadMovieFile(context: android.content.Context, url: String, title: String): Long {
+    val request = android.app.DownloadManager.Request(Uri.parse(url)).apply {
+        setTitle(title)
+        setDescription("دانلود از MetaMovie")
+        setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        setAllowedOverMetered(true)
+        setAllowedOverRoaming(false)
+        val extension = when {
+            url.substringBefore("?").endsWith(".mkv", true) -> ".mkv"
+            url.substringBefore("?").endsWith(".m4v", true) -> ".m4v"
+            url.substringBefore("?").endsWith(".avi", true) -> ".avi"
+            url.substringBefore("?").endsWith(".mov", true) -> ".mov"
+            else -> ".mp4"
+        }
+        val safeName = title.replace(Regex("[^A-Za-z0-9\\u0600-\\u06FF _-]"), "_").take(80)
+        setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "MetaMovie/$safeName$extension")
+    }
+    val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+    return manager.enqueue(request)
 }
 
 @Composable
@@ -268,6 +319,9 @@ fun MetaMovieApp() {
     var playLoading by remember { mutableStateOf(false) }
     var playError by remember { mutableStateOf<String?>(null) }
     var playingUrl by remember { mutableStateOf<String?>(null) }
+    var mediaLinks by remember { mutableStateOf<MediaLinks?>(null) }
+    var downloadLoading by remember { mutableStateOf(false) }
+    var downloadMessage by remember { mutableStateOf<String?>(null) }
     val preferences = remember { context.getSharedPreferences("metamovie_settings", android.content.Context.MODE_PRIVATE) }
     val favorites = remember { mutableStateListOf<String>().apply {
         addAll(preferences.getStringSet("favorites", emptySet()) ?: emptySet())
@@ -359,12 +413,46 @@ fun MetaMovieApp() {
                 } else if (chosen != null) {
                     DetailScreen(chosen!!, favorites.contains(chosen!!.id),
                         onFavorite = { toggleFavorite(chosen!!.id) },
-                        onBack = { chosen = null }, playLoading = playLoading, playError = playError, onPlay = {
+                        onBack = { chosen = null; mediaLinks = null; playError = null; downloadMessage = null },
+                        playLoading = playLoading, playError = playError,
+                        downloadLoading = downloadLoading, downloadMessage = downloadMessage,
+                        canDownload = mediaLinks?.downloadUrl != null,
+                        onPlay = {
                             playLoading = true; playError = null
-                            fetchAffiliateLink(chosen!!) { link, message ->
+                            val cached = mediaLinks
+                            if (cached?.streamUrl != null) {
+                                playingUrl = cached.streamUrl
                                 playLoading = false
-                                if (link != null) { playingUrl = link }
-                                else playError = message
+                            } else fetchAffiliateLinks(chosen!!) { links, message ->
+                                playLoading = false
+                                if (links != null) {
+                                    mediaLinks = links
+                                    if (links.streamUrl != null) playingUrl = links.streamUrl
+                                    else playError = "لینک پخش برای این عنوان موجود نیست."
+                                } else playError = message
+                            }
+                        },
+                        onDownload = {
+                            val cached = mediaLinks
+                            if (cached?.downloadUrl != null) {
+                                try {
+                                    downloadMovieFile(context, cached.downloadUrl, chosen!!.title)
+                                    downloadMessage = "دانلود شروع شد؛ از اعلان‌های گوشی پیگیری کن."
+                                } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
+                            } else {
+                                downloadLoading = true; downloadMessage = null
+                                fetchAffiliateLinks(chosen!!) { links, message ->
+                                    downloadLoading = false
+                                    if (links != null) {
+                                        mediaLinks = links
+                                        if (links.downloadUrl != null) {
+                                            try {
+                                                downloadMovieFile(context, links.downloadUrl, chosen!!.title)
+                                                downloadMessage = "دانلود شروع شد؛ از اعلان‌های گوشی پیگیری کن."
+                                            } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
+                                        } else downloadMessage = "لینک دانلود مستقیم برای این عنوان ارائه نشده است."
+                                    } else downloadMessage = message
+                                }
                             }
                         })
                 } else Column(Modifier.fillMaxSize()) {
@@ -458,7 +546,7 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, onPlay: () -> Unit) {
+private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
@@ -490,6 +578,11 @@ private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, 
             Spacer(Modifier.width(8.dp)); Text("پخش آنلاین")
         }
         if (playError != null) Text(playError, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 8.dp))
+        OutlinedButton(onClick = onDownload, enabled = !downloadLoading, modifier = Modifier.fillMaxWidth()) {
+            if (downloadLoading) CircularProgressIndicator(Modifier.size(18.dp), color = Purple)
+            else Text("دانلود مستقیم برای تماشای آفلاین")
+        }
+        if (downloadMessage != null) Text(downloadMessage, color = if (downloadMessage.startsWith("دانلود شروع")) Color(0xFF80CBC4) else Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Text("شناسه محتوا: ${film.uperaId}", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp))
     }
 }

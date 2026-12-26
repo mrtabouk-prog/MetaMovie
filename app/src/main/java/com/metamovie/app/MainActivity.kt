@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.delay
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -248,7 +250,57 @@ private fun readCatalogCache(context: android.content.Context): CatalogCache? {
     } catch (_: Exception) { null }
 }
 
-private data class DownloadOption(val label: String, val url: String)
+private data class DownloadOption(val label: String, val url: String, val quality: String = "", val sizeBytes: Long? = null)
+
+private data class ManagedDownload(val id: Long, val title: String, val status: Int, val downloaded: Long, val total: Long, val uri: String?)
+
+private fun formatBytes(bytes: Long?): String {
+    if (bytes == null || bytes <= 0L) return "حجم نامشخص"
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble(); var unit = 0
+    while (value >= 1024 && unit < units.lastIndex) { value /= 1024.0; unit++ }
+    return String.format(java.util.Locale.US, if (unit == 0) "%.0f %s" else "%.1f %s", value, units[unit])
+}
+
+private fun inspectRemoteSize(url: String): Long? {
+    var c: HttpURLConnection? = null
+    return try {
+        c = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "HEAD"; connectTimeout = 5000; readTimeout = 5000
+            setRequestProperty("User-Agent", "MetaMovie-Android/1.4")
+        }
+        c.connect(); c.getHeaderFieldLong("Content-Length", -1L).takeIf { it > 0L }
+    } catch (_: Exception) { null } finally { c?.disconnect() }
+}
+
+private fun readManagedDownloads(context: android.content.Context, completedOnly: Boolean = false): List<ManagedDownload> {
+    val prefs = context.getSharedPreferences("metamovie_downloads", android.content.Context.MODE_PRIVATE)
+    val ids = prefs.getStringSet("ids", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }
+    if (ids.isEmpty()) return emptyList()
+    val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+    val result = ArrayList<ManagedDownload>()
+    ids.forEach { id ->
+        val cursor = manager.query(android.app.DownloadManager.Query().setFilterById(id)) ?: return@forEach
+        cursor.use {
+            if (!it.moveToFirst()) return@use
+            val status = it.getInt(it.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
+            if (completedOnly && status != android.app.DownloadManager.STATUS_SUCCESSFUL) return@use
+            val title = it.getString(it.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TITLE)) ?: "فایل دانلودی"
+            val downloaded = it.getLong(it.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+            val total = it.getLong(it.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+            val uri = if (status == android.app.DownloadManager.STATUS_SUCCESSFUL) manager.getUriForDownloadedFile(id)?.toString() else null
+            result += ManagedDownload(id, title, status, downloaded, total, uri)
+        }
+    }
+    return result.sortedByDescending { it.id }
+}
+
+private fun cancelManagedDownload(context: android.content.Context, id: Long) {
+    val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+    manager.remove(id)
+    val prefs = context.getSharedPreferences("metamovie_downloads", android.content.Context.MODE_PRIVATE)
+    prefs.edit().putStringSet("ids", prefs.getStringSet("ids", emptySet()).orEmpty().filterNot { it == id.toString() }.toSet()).apply()
+}
 private data class MediaLinks(
     val streamUrl: String?,
     val downloadUrl: String?,
@@ -316,10 +368,12 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
             val options = videoUrls.filter { (path, u) ->
                 val lowerPath = path.lowercase()
                 lowerPath.contains("download") || !u.contains(".m3u8", true) && !u.contains(".mpd", true)
-            }.mapIndexed { index, (path, url) ->
-                val quality = Regex("(?i)(2160p|1440p|1080p|720p|480p|360p|4k|hd|sd)").find(path + " " + url)?.value
-                DownloadOption(quality ?: if (videoUrls.size == 1) "کیفیت موجود" else "نسخه ${index + 1}", url)
-            }.distinctBy { it.url }
+            }.distinctBy { it.second }.map { (path, url) ->
+                val quality = Regex("(?i)(2160p|1440p|1080p|720p|480p|360p|4k|hd|sd)").find(path + " " + url)?.value?.uppercase()
+                    ?: "کیفیت نامشخص"
+                val size = inspectRemoteSize(url)
+                DownloadOption("$quality  •  ${formatBytes(size)}", url, quality, size)
+            }
             val download = options.firstOrNull()?.url
             val playback = videoUrls.firstOrNull { (_, u) -> u.contains(".m3u8", true) || u.contains(".mpd", true) }?.second
                 ?: download ?: videoUrls.firstOrNull()?.second
@@ -351,7 +405,10 @@ private fun downloadMovieFile(context: android.content.Context, url: String, tit
         setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "MetaMovie/$safeName$extension")
     }
     val manager = context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-    return manager.enqueue(request)
+    val id = manager.enqueue(request)
+    val prefs = context.getSharedPreferences("metamovie_downloads", android.content.Context.MODE_PRIVATE)
+    prefs.edit().putStringSet("ids", prefs.getStringSet("ids", emptySet()).orEmpty() + id.toString()).apply()
+    return id
 }
 
 @Composable
@@ -380,6 +437,14 @@ fun MetaMovieApp() {
     var downloadMessage by remember { mutableStateOf<String?>(null) }
     var downloadOptions by remember { mutableStateOf<List<DownloadOption>>(emptyList()) }
     var downloadChoiceTitle by remember { mutableStateOf("") }
+    var managedDownloads by remember { mutableStateOf(emptyList<ManagedDownload>()) }
+    BackHandler(enabled = playingUrl != null || chosen != null) {
+        if (playingUrl != null) playingUrl = null
+        else { chosen = null; mediaLinks = null; playError = null; downloadMessage = null; downloadOptions = emptyList() }
+    }
+    LaunchedEffect(tab) {
+        while (true) { managedDownloads = readManagedDownloads(context); delay(1000) }
+    }
     val preferences = remember { context.getSharedPreferences("metamovie_settings", android.content.Context.MODE_PRIVATE) }
     val favorites = remember { mutableStateListOf<String>().apply {
         addAll(preferences.getStringSet("favorites", emptySet()) ?: emptySet())
@@ -563,7 +628,11 @@ fun MetaMovieApp() {
                         Text(if (tab == 2) "علاقه‌مندی‌ها" else "آرشیو فیلم و سریال", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text("${filtered.size} عنوان", color = Muted, fontSize = 12.sp)
                     }
-                    when {
+                    if (tab == 3) {
+                        DownloadManagerScreen(managedDownloads, onCancel = { cancelManagedDownload(context, it); managedDownloads = readManagedDownloads(context) })
+                    } else if (tab == 4) {
+                        DownloadedFilesScreen(managedDownloads.filter { it.status == android.app.DownloadManager.STATUS_SUCCESSFUL }, onPlay = { playingUrl = it })
+                    } else when {
                         loading && films.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(color = Purple); Spacer(Modifier.height(12.dp)); Text("در حال دریافت اطلاعات از آپرا...", color = Muted) }
                         }
@@ -587,7 +656,57 @@ fun MetaMovieApp() {
                         NavigationBarItem(selected = tab == 0, onClick = { tab = 0; selected = "همه" }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("خانه") })
                         NavigationBarItem(selected = tab == 1, onClick = { tab = 1; selected = "سریال" }, icon = { Icon(Icons.Default.Tv, null) }, label = { Text("سریال‌ها") })
                         NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.FavoriteBorder, null) }, label = { Text("علاقه‌مندی") })
+                        NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.Download, null) }, label = { Text("درحال دانلود") })
+                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Default.VideoLibrary, null) }, label = { Text("دانلودشده") })
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadManagerScreen(items: List<ManagedDownload>, onCancel: (Long) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("دانلودهای من", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("پیشرفت دانلودها به‌صورت خودکار به‌روزرسانی می‌شود.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+        if (items.isEmpty()) Text("در حال حاضر دانلودی ندارید.", color = Muted, modifier = Modifier.padding(24.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.id }) { item ->
+                Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(14.dp)) {
+                    Text(item.title, color = Color.White, fontWeight = FontWeight.Bold)
+                    val active = item.status == android.app.DownloadManager.STATUS_PENDING || item.status == android.app.DownloadManager.STATUS_RUNNING || item.status == android.app.DownloadManager.STATUS_PAUSED
+                    val percent = if (item.total > 0) ((item.downloaded * 100) / item.total).toInt().coerceIn(0,100) else 0
+                    Text(when(item.status) {
+                        android.app.DownloadManager.STATUS_SUCCESSFUL -> "دانلود کامل شد • ${formatBytes(item.total.takeIf { it > 0 })}"
+                        android.app.DownloadManager.STATUS_FAILED -> "دانلود ناموفق بود"
+                        android.app.DownloadManager.STATUS_PAUSED -> "دانلود موقتاً متوقف شده • $percent٪"
+                        else -> "در حال دانلود • $percent٪ • ${formatBytes(item.downloaded)} از ${formatBytes(item.total.takeIf { it > 0 })}"
+                    }, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
+                    if (active) {
+                        LinearProgressIndicator(progress = { if (item.total > 0) percent / 100f else 0.05f }, modifier = Modifier.fillMaxWidth(), color = Purple)
+                        TextButton(onClick = { onCancel(item.id) }) { Text("لغو دانلود", color = Color(0xFFFF8A80)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadedFilesScreen(items: List<ManagedDownload>, onPlay: (String) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("فایل‌های دانلودشده", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("فایل‌های تکمیل‌شده را از اینجا تماشا کنید.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+        if (items.isEmpty()) Text("هنوز فایلی دانلود نشده است.", color = Muted, modifier = Modifier.padding(24.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.id }) { item ->
+                Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(14.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(formatBytes(item.total.takeIf { it > 0 }), color = Muted, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = { item.uri?.let(onPlay) }, enabled = item.uri != null) { Text("تماشا", color = Purple) }
                 }
             }
         }

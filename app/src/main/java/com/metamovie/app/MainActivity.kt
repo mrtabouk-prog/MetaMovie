@@ -173,12 +173,21 @@ private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit)
 
 private data class CatalogCache(val films: List<Film>, val lastSync: Long, val pageHours: Int)
 
+private fun cleanSeriesTitle(value: String): String {
+    return value
+        .replace(Regex("(?i)\\s*[-–—:]?\\s*(فصل\\s*\\d+\\s*)?(قسمت|اپیزود|episode|ep)\\s*[-#:]?\\s*\\d+.*$"), "")
+        .replace(Regex("(?i)\\s*[-–—:]?\\s*s\\d{1,2}e\\d{1,3}.*$"), "")
+        .replace(Regex("(?i)\\s*[-–—:]?\\s*season\\s*\\d+.*$"), "")
+        .trim().trimEnd('-', '–', '—', ':', '|').trim()
+        .ifBlank { value }
+}
+
 private fun displayCatalog(all: List<Film>): List<Film> {
     val movies = all.filter { it.kind == "فیلم" }
     val series = all.filter { it.kind == "قسمت سریال" && it.seriesId.isNotBlank() }
         .groupBy { it.seriesId }.values.mapNotNull { eps ->
             eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE }))
-                ?.copy(kind = "سریال")
+                ?.copy(kind = "سریال", title = cleanSeriesTitle(eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE }))?.title.orEmpty()), originalTitle = cleanSeriesTitle(eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE }))?.originalTitle.orEmpty()))
         }
     val ungrouped = all.filter { it.kind == "قسمت سریال" && it.seriesId.isBlank() }
     return (movies + series + ungrouped).distinctBy {
@@ -433,6 +442,14 @@ fun MetaMovieApp() {
                         onBack = { chosen = null; mediaLinks = null; playError = null; downloadMessage = null },
                         playLoading = playLoading, playError = playError,
                         downloadLoading = downloadLoading, downloadMessage = downloadMessage,
+                        onEpisodePlay = { ep ->
+                            playLoading = true; playError = null
+                            fetchAffiliateLinks(ep) { links, message ->
+                                playLoading = false
+                                if (links?.streamUrl != null) playingUrl = links.streamUrl
+                                else playError = message ?: "لینک پخش این قسمت در دسترس نیست."
+                            }
+                        },
                         onEpisodeDownload = { ep -> fetchAffiliateLinks(ep) { links, message ->
                             if (links?.downloadUrl != null) {
                                 try { downloadMovieFile(context, links.downloadUrl, ep.title); downloadMessage = "دانلود قسمت ${ep.episode} شروع شد." } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
@@ -560,7 +577,7 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, onEpisodeDownload: (Film) -> Unit, onDownloadAllEpisodes: (List<Film>) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, onEpisodeDownload: (Film) -> Unit, onEpisodePlay: (Film) -> Unit, onDownloadAllEpisodes: (List<Film>) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
@@ -599,7 +616,7 @@ private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, on
                         Text("فصل ${ep.season} • قسمت ${ep.episode}", color = Purple, fontWeight = FontWeight.Bold)
                         Text(ep.title, color = Color.White, maxLines = 1)
                     }
-                    Text("دانلود", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onEpisodeDownload(ep) }.padding(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) { Text("پخش", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onEpisodePlay(ep) }.padding(8.dp)); Text("دانلود", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onEpisodeDownload(ep) }.padding(8.dp)) }
                 }
             }
         }

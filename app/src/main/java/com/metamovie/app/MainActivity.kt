@@ -379,7 +379,13 @@ fun MetaMovieApp() {
                             Text("تماشای دنیای سرگرمی", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                             Text("فیلم‌ها و سریال‌های آرشیو آپرا", color = Color(0xFFD8C9E8), fontSize = 13.sp)
                             Spacer(Modifier.height(10.dp))
-                            Text(if (films.isNotEmpty()) "${films.size} عنوان دریافت‌شده از آپرا" else "در حال دریافت فیلم‌ها و سریال‌ها...", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                when {
+                                    films.isEmpty() -> "در حال دریافت آرشیو آپرا..."
+                                    loading -> "${films.size} عنوان ذخیره‌شده • بررسی عناوین جدید..."
+                                    else -> "${films.size} عنوان ذخیره‌شده روی دستگاه"
+                                }, color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp
+                            )
                         }
                     }
                     OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

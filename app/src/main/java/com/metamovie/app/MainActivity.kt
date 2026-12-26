@@ -246,7 +246,7 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
             val mobile = ""
             val params = listOf(
                 "token" to "",
-                "id" to film.id,
+                "id" to film.uperaId.ifBlank { film.id },
                 "type" to contentType,
                 "mobile" to mobile
             ).joinToString("&") { (k, v) ->

@@ -35,7 +35,7 @@ jobs:
             except Exception as e:
               print("LIGHT",path,"ERROR",type(e).__name__,str(e))
           PY
-      - name: Set up JDK 17      - name: Set up JDK 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin

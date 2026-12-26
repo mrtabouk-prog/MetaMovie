@@ -678,9 +678,9 @@ fun MetaMovieApp() {
                         Text(when (tab) { 0 -> "فیلم‌ها"; 1 -> "سریال‌ها"; 2 -> "انیمیشن‌ها"; 3 -> "علاقه‌مندی‌ها"; else -> "آرشیو" }, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text("${filtered.size} عنوان", color = Muted, fontSize = 12.sp)
                     }
-                    if (tab == 3) {
+                    if (tab == 4) {
                         DownloadManagerScreen(managedDownloads, onCancel = { cancelManagedDownload(context, it); managedDownloads = readManagedDownloads(context) })
-                    } else if (tab == 4) {
+                    } else if (tab == 5) {
                         DownloadedFilesScreen(managedDownloads.filter { it.status == android.app.DownloadManager.STATUS_SUCCESSFUL }, onPlay = { playingUrl = it })
                     } else when {
                         loading && films.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

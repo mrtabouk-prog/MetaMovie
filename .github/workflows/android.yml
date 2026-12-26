@@ -39,6 +39,11 @@ jobs:
                   print("PROBE",path,"HTTP",e.code)
               except Exception as e:
                   print("PROBE",path,"ERROR",type(e).__name__,str(e))
+          doc = urllib.request.urlopen("https://documenter.getpostman.com/view/11705060/TVeiEBTs", timeout=30).read().decode("utf-8", "ignore")
+          print("POSTMAN_DOC_HTML_BYTES:", len(doc))
+          for term in ["getAllTitles", "Get Movies", "Get Series", "getNewTitles", "getMovies"]:
+              pos=doc.find(term)
+              print("POSTMAN_DOC_TERM:", term, "FOUND_AT:", pos, "CONTEXT:", doc[max(0,pos-250):pos+500] if pos >= 0 else "")
           PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4

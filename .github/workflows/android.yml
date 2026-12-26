@@ -11,26 +11,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Resolve Upera affiliate route casing and prefix
-        run: |
-          python3 - <<'PY'
-          import json,urllib.request,urllib.parse,urllib.error
-          base="https://seeko.film/api/v1/"
-          q=urllib.request.Request(base+"get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=",headers={"Accept":"application/json"})
-          with urllib.request.urlopen(q,timeout=40) as r: cat=json.loads(r.read().decode("utf-8-sig"))
-          item=next(x for x in cat["data"]["all_titles"]["data"] if x.get("type")=="movie")
-          params={"id":item["id"],"type":"movie","ref":"2","traffic":"1","token":""}
-          paths=["ghost/get/getAffiliateLinks","ghost/get/GetAffiliateLinks","ghost/get/getaffiliateLinks","ghost/get/GetAffiliateLink","ghost/get/getAffiliateLink","get/getaffiliateLinks","get/getAffiliateLinks","get/GetAffiliateLinks","ghost/getAffiliateLinks","ghost/getAffiliateLink","getAffiliateLinks","affiliate/getAffiliateLinks"]
-          for path in paths:
-            for method in ["GET","POST"]:
-              url=base+path+"?"+urllib.parse.urlencode(params)
-              req=urllib.request.Request(url,data=b"" if method=="POST" else None,method=method,headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded"})
-              try:
-                with urllib.request.urlopen(req,timeout=8) as r: print("ROUTE_OK",method,path,r.status,r.read(1500).decode("utf-8","replace"))
-              except urllib.error.HTTPError as e:
-                if e.code != 404: print("ROUTE_NON404",method,path,e.code,e.read(1000).decode("utf-8","replace"))
-              except Exception as e: print("ROUTE_ERR",method,path,str(e)[:100])
-          PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

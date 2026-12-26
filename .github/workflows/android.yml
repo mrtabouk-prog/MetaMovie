@@ -11,29 +11,31 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Verify Upera image and affiliate-link API
+      - name: Inspect Upera link request methods and published docs
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.parse
+          import json,urllib.request,urllib.parse,urllib.error,re
           base="https://seeko.film/api/v1/"
-          def get(url):
-            req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"Mozilla/5.0 MetaMovie/1.1"})
-            with urllib.request.urlopen(req,timeout=35) as r: return r.status,r.read()
-          cat=base+"get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=8760"
-          status,raw=get(cat); j=json.loads(raw.decode("utf-8-sig"))
-          data=j.get("data",{}); cdn=data.get("cdn",j.get("cdn"))
-          rows=data.get("all_titles",{}).get("data",[])
-          item=rows[0] if rows else {}
-          print("CDN_TYPE",type(cdn).__name__,"CDN_VALUE",json.dumps(cdn,ensure_ascii=False)[:1500])
-          print("SAMPLE",json.dumps({k:item.get(k) for k in ["id","owner","upera","poster","backdrop","type"]},ensure_ascii=False))
-          q={"ref":"6491064","id":item.get("id",""),"owner":item.get("owner",""),"type":"movie"}
-          paths=["ghost/getaffiliatelinks","ghost/GetAffiliateLinks","get/getaffiliatelinks","get/GetAffiliateLinks","ghost/getAffiliateLinks"]
-          for path in paths:
-            url=base+path+"?"+urllib.parse.urlencode(q)
+          req=urllib.request.Request(base+"get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=8760",headers={"Accept":"application/json","User-Agent":"Mozilla/5.0"})
+          j=json.loads(urllib.request.urlopen(req,timeout=40).read().decode("utf-8-sig"))
+          item=j.get("data",{}).get("all_titles",{}).get("data",[{}])[0]
+          for method in ["GET","POST","OPTIONS"]:
+            url=base+"ghost/GetLink?"+urllib.parse.urlencode({"token":"","id":item.get("id",""),"type":item.get("type","movie"),"mobile":""})
+            data=b"{}" if method=="POST" else None
+            q=urllib.request.Request(url,data=data,method=method,headers={"Accept":"application/json","Content-Type":"application/json","User-Agent":"Mozilla/5.0"})
             try:
-              code,body=get(url)
-              print("AFFILIATE",path,"HTTP",code,"BODY",body[:1200].decode("utf-8","replace"))
-            except Exception as e: print("AFFILIATE",path,"ERROR",type(e).__name__,str(e))
+              with urllib.request.urlopen(q,timeout=20) as r: print("GETLINK",method,r.status,r.read(1000).decode("utf-8","replace"))
+            except urllib.error.HTTPError as e: print("GETLINK",method,e.code,e.read(1000).decode("utf-8","replace"))
+          url="https://documenter.getpostman.com/view/11705060/TVeiEBTs"
+          req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
+          try:
+            html=urllib.request.urlopen(req,timeout=30).read().decode("utf-8","ignore")
+            print("DOC_HTML_SIZE",len(html))
+            for term in ["Affiliate","affiliate","getaff","GetLink","getAllTitles"]:
+              hits=[m.start() for m in re.finditer(term,html,re.I)][:5]
+              print("DOC_TERM",term,hits)
+              for p in hits[:2]: print("DOC_CONTEXT",html[max(0,p-180):p+500].replace("\\n"," ")[:700])
+          except Exception as e: print("DOC_ERROR",type(e).__name__,str(e))
           PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4

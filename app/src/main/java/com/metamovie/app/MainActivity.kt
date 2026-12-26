@@ -671,8 +671,8 @@ fun MetaMovieApp() {
                         NavigationBarItem(selected = tab == 0, onClick = { tab = 0; selected = "همه" }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("خانه") })
                         NavigationBarItem(selected = tab == 1, onClick = { tab = 1; selected = "سریال" }, icon = { Icon(Icons.Default.Tv, null) }, label = { Text("سریال‌ها") })
                         NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.FavoriteBorder, null) }, label = { Text("علاقه‌مندی") })
-                        NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.Download, null) }, label = { Text("درحال دانلود") })
-                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Icon(Icons.Default.VideoLibrary, null) }, label = { Text("دانلودشده") })
+                        NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Text("↓", fontSize = 24.sp, color = if (tab == 3) Purple else Muted) }, label = { Text("درحال دانلود") })
+                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Text("▣", fontSize = 22.sp, color = if (tab == 4) Purple else Muted) }, label = { Text("دانلودشده") })
                     }
                 }
             }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -702,11 +703,13 @@ fun MetaMovieApp() {
                 if (playingUrl != null) {
                     InternalPlayer(url = playingUrl!!, onBack = { playingUrl = null })
                 } else if (chosen != null) {
-                    DetailScreen(chosen!!, if (chosen!!.kind == "سریال") films.filter { it.kind == "قسمت سریال" && seriesGroupKey(it) == chosen!!.seriesId }.distinctBy { "${it.owner}:${it.id}" }.sortedWith(compareBy<Film>({ it.season.toIntOrNull() ?: 0 }, { it.episode.toIntOrNull() ?: 0 })) else emptyList(), favorites.contains(chosen!!.id),
-                        onFavorite = { toggleFavorite(chosen!!.id) },
+                    val detailFilm = detailFilm
+                    DetailScreen(detailFilm, if (detailFilm.kind == "سریال") films.filter { it.kind == "قسمت سریال" && seriesGroupKey(it) == detailFilm.seriesId }.distinctBy { "${it.owner}:${it.id}" }.sortedWith(compareBy<Film>({ it.season.toIntOrNull() ?: 0 }, { it.episode.toIntOrNull() ?: 0 })) else emptyList(), favorites.contains(detailFilm.id),
+                        onFavorite = { toggleFavorite(detailFilm.id) },
                         onBack = { chosen = null; mediaLinks = null; playError = null; downloadMessage = null; downloadOptions = emptyList() },
                         playLoading = playLoading, playError = playError,
                         downloadLoading = downloadLoading, downloadMessage = downloadMessage, downloadOptions = downloadOptions,
+                        onCloseDownloadOptions = { downloadOptions = emptyList() },
                         onSelectDownload = { option -> try { downloadMovieFile(context, option.url, downloadChoiceTitle); downloadMessage = "دانلود با کیفیت ${option.label} شروع شد." } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }; downloadOptions = emptyList() },
                         onEpisodePlay = { ep ->
                             playLoading = true; playError = null
@@ -740,7 +743,7 @@ fun MetaMovieApp() {
                             if (cached?.streamUrl != null) {
                                 playingUrl = cached.streamUrl
                                 playLoading = false
-                            } else fetchAffiliateLinks(context, chosen!!) { links, message ->
+                            } else fetchAffiliateLinks(context, detailFilm) { links, message ->
                                 playLoading = false
                                 if (links != null) {
                                     mediaLinks = links
@@ -752,7 +755,7 @@ fun MetaMovieApp() {
                         onDownload = {
                             val cached = mediaLinks
                             if (cached?.downloadOptions?.isNotEmpty() == true) {
-                                val selectedFilm = chosen!!
+                                val selectedFilm = detailFilm
                                 downloadChoiceTitle = selectedFilm.title
                                 downloadOptions = cached.downloadOptions
                                 thread {
@@ -770,19 +773,19 @@ fun MetaMovieApp() {
                                     }
                                 }
                             } else if (cached?.downloadUrl != null) {
-                                try { downloadMovieFile(context, cached.downloadUrl, chosen!!.title); downloadMessage = "لینک دانلود مستقیم دریافت شد و دانلود آغاز شد." }
+                                try { downloadMovieFile(context, cached.downloadUrl, detailFilm.title); downloadMessage = "لینک دانلود مستقیم دریافت شد و دانلود آغاز شد." }
                                 catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
                             } else {
                                 downloadLoading = true; downloadMessage = null
-                                fetchAffiliateLinks(context, chosen!!, onResult = { links, message ->
+                                fetchAffiliateLinks(context, detailFilm, onResult = { links, message ->
                                     downloadLoading = false
                                     if (links != null) {
                                         mediaLinks = links
                                         if (links.downloadOptions.isNotEmpty()) {
-                                            downloadChoiceTitle = chosen!!.title
+                                            downloadChoiceTitle = detailFilm.title
                                             downloadOptions = links.downloadOptions
                                         } else if (links.downloadUrl != null) {
-                                            try { downloadMovieFile(context, links.downloadUrl, chosen!!.title); downloadMessage = "لینک دانلود مستقیم دریافت شد و دانلود آغاز شد." }
+                                            try { downloadMovieFile(context, links.downloadUrl, detailFilm.title); downloadMessage = "لینک دانلود مستقیم دریافت شد و دانلود آغاز شد." }
                                             catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
                                         } else downloadMessage = "آپرا برای این عنوان لینک دانلودی برنگرداند؛ ممکن است فقط لینک پخش آنلاین موجود باشد."
                                     } else downloadMessage = message
@@ -951,11 +954,18 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, downloadOptions: List<DownloadOption>, onSelectDownload: (DownloadOption) -> Unit, onEpisodeDownload: (Film) -> Unit, onEpisodePlay: (Film) -> Unit, onDownloadAllEpisodes: (List<Film>) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, downloadOptions: List<DownloadOption>, onSelectDownload: (DownloadOption) -> Unit, onCloseDownloadOptions: () -> Unit, onEpisodeDownload: (Film) -> Unit, onEpisodePlay: (Film) -> Unit, onDownloadAllEpisodes: (List<Film>) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
     if (downloadOptions.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { },
-            title = { Text("انتخاب کیفیت دانلود") },
+            onDismissRequest = onCloseDownloadOptions,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("انتخاب کیفیت دانلود", modifier = Modifier.weight(1f))
+                    IconButton(onClick = onCloseDownloadOptions) {
+                        Icon(Icons.Default.Close, contentDescription = "بستن پنجره دانلود", tint = Purple)
+                    }
+                }
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     downloadOptions.forEach { option ->
@@ -965,7 +975,7 @@ private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, on
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { onSelectDownload(downloadOptions.first()) }) { Text("دانلود گزینه اول") } }
+            confirmButton = { TextButton(onClick = onCloseDownloadOptions) { Text("بستن") } }
         )
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {

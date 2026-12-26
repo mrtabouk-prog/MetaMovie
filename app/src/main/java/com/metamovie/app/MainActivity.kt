@@ -498,23 +498,19 @@ fun MetaMovieApp() {
                         },
                         onDownload = {
                             val cached = mediaLinks
-                            if (cached?.downloadUrl != null) {
-                                try {
-                                    downloadMovieFile(context, cached.downloadUrl, chosen!!.title)
-                                    downloadMessage = "دانلود شروع شد؛ از اعلان‌های گوشی پیگیری کن."
-                                } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
+                            if (cached?.downloadOptions?.isNotEmpty() == true) {
+                                downloadChoiceTitle = chosen!!.title
+                                downloadOptions = cached.downloadOptions
                             } else {
                                 downloadLoading = true; downloadMessage = null
                                 fetchAffiliateLinks(chosen!!) { links, message ->
                                     downloadLoading = false
                                     if (links != null) {
                                         mediaLinks = links
-                                        if (links.downloadUrl != null) {
-                                            try {
-                                                downloadMovieFile(context, links.downloadUrl, chosen!!.title)
-                                                downloadMessage = "دانلود شروع شد؛ از اعلان‌های گوشی پیگیری کن."
-                                            } catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
-                                        } else downloadMessage = "لینک دانلود مستقیم برای این عنوان ارائه نشده است."
+                                        if (links.downloadOptions.isNotEmpty()) {
+                                            downloadChoiceTitle = chosen!!.title
+                                            downloadOptions = links.downloadOptions
+                                        } else downloadMessage = "آپرا برای این عنوان لینک دانلود مستقیم ارائه نکرد."
                                     } else downloadMessage = message
                                 }
                             }

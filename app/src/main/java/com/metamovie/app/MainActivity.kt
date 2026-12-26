@@ -461,6 +461,34 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
         } finally { connection?.disconnect() }
     }
 }
+
+private fun prefetchMediaLinksBlocking(context: android.content.Context, items: List<Film>) {
+    items.distinctBy { mediaCacheKey(it) }.forEach { film ->
+        if (!hasMediaLinkCache(context, film)) {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            fetchAffiliateLinks(context, film, onResult = { _, _ -> latch.countDown() })
+            try { latch.await(35, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { return }
+        }
+    }
+}
+private fun startFirstRunWarmup(context: android.content.Context, firstBatch: List<Film>, onFullCatalog: (List<Film>) -> Unit) {
+    thread {
+        // Prepare the first few visible titles before requesting the full archive.
+        prefetchMediaLinksBlocking(context, displayCatalog(firstBatch).take(6))
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var archive: List<Film>? = null
+        fetchCatalog(87600) { rows, _ ->
+            archive = rows
+            latch.countDown()
+        }
+        try { latch.await(90, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { return@thread }
+        val all = archive ?: return@thread
+        mainHandler.post { onFullCatalog(all) }
+        // Continue in the background. The cache is persistent; a later app launch resumes missing entries.
+        prefetchMediaLinksBlocking(context, displayCatalog(all))
+    }
+}
+
 private fun downloadMovieFile(context: android.content.Context, url: String, title: String): Long {
     val parsed = Uri.parse(url)
     require(parsed.scheme == "https" || parsed.scheme == "http") { "آدرس دانلود معتبر نیست." }
@@ -563,6 +591,15 @@ fun MetaMovieApp() {
                     pageHours = 720
                     saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
+                    startFirstRunWarmup(context, allData) { archive ->
+                        val complete = LinkedHashMap<String, Film>()
+                        films.forEach { complete["${it.owner}:${it.id}"] = it }
+                        archive.forEach { complete["${it.owner}:${it.id}"] = it }
+                        films = complete.values.toList()
+                        pageHours = 87600
+                        hasMore = false
+                        saveCatalogCache(context, films, lastSync, pageHours)
+                    }
                 } else if (films.isEmpty()) error = message
                 loading = false
                 syncing = false
@@ -661,7 +698,7 @@ fun MetaMovieApp() {
                             } else { downloadMessage = message ?: "لینک دانلود این قسمت موجود نیست." }
                         } },
                         onDownloadAllEpisodes = { episodesForDownload ->
-                            episodesForDownload.forEach { ep -> fetchAffiliateLinks(ep) { links, message ->
+                            episodesForDownload.forEach { ep -> fetchAffiliateLinks(context, ep) { links, message ->
                                 if (links?.downloadUrl != null) {
                                     try { downloadMovieFile(context, links.downloadUrl, ep.title) } catch (_: Exception) { }
                                 } else { downloadMessage = message ?: "برای بعضی قسمت‌ها لینک دانلود موجود نیست." }

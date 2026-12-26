@@ -264,12 +264,27 @@ private fun formatBytes(bytes: Long?): String {
 
 private fun inspectRemoteSize(url: String): Long? {
     var c: HttpURLConnection? = null
-    return try {
+    try {
         c = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "HEAD"; connectTimeout = 5000; readTimeout = 5000
             setRequestProperty("User-Agent", "MetaMovie-Android/1.4")
         }
-        c.connect(); c.getHeaderFieldLong("Content-Length", -1L).takeIf { it > 0L }
+        c.connect()
+        val headSize = c.getHeaderField("Content-Length")?.toLongOrNull()
+        if (headSize != null && headSize > 0L) return headSize
+    } catch (_: Exception) {
+    } finally { c?.disconnect() }
+    c = null
+    return try {
+        c = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"; connectTimeout = 5000; readTimeout = 5000
+            setRequestProperty("Range", "bytes=0-0")
+            setRequestProperty("User-Agent", "MetaMovie-Android/1.4")
+        }
+        c.connect()
+        val range = c.getHeaderField("Content-Range")
+        range?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0L }
+            ?: c.getHeaderField("Content-Length")?.toLongOrNull()?.takeIf { it > 1L }
     } catch (_: Exception) { null } finally { c?.disconnect() }
 }
 

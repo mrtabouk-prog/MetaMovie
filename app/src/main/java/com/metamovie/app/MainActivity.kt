@@ -1,6 +1,8 @@
 package com.metamovie.app
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -38,6 +40,7 @@ private val Night = Color(0xFF090811)
 private val Panel = Color(0xFF171422)
 private val Purple = Color(0xFFB32CFF)
 private val Muted = Color(0xFFAAA5B8)
+private val mainHandler = Handler(Looper.getMainLooper())
 private const val CATALOG_URL = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour="
 
 data class Film(
@@ -116,9 +119,9 @@ private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
                     subtitle = item.optInt("subbed") == 1
                 )
             }
-            onResult(result, null)
+            mainHandler.post { onResult(result, null) }
         } catch (e: Exception) {
-            onResult(null, e.message ?: "ارتباط با آپرا برقرار نشد")
+            mainHandler.post { onResult(null, e.message ?: "ارتباط با آپرا برقرار نشد") }
         } finally {
             connection?.disconnect()
         }

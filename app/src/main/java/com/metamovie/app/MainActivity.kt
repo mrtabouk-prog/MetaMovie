@@ -172,7 +172,20 @@ private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit)
 
 private data class CatalogCache(val films: List<Film>, val lastSync: Long, val pageHours: Int)
 
-private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long, pageHours: Int = 8760) {
+private fun displayCatalog(all: List<Film>): List<Film> {
+    val movies = all.filter { it.kind == "فیلم" }
+    val series = all.filter { it.kind == "قسمت سریال" && it.seriesId.isNotBlank() }
+        .groupBy { it.seriesId }.values.mapNotNull { eps ->
+            eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE }))
+                ?.copy(kind = "سریال")
+        }
+    val ungrouped = all.filter { it.kind == "قسمت سریال" && it.seriesId.isBlank() }
+    return (movies + series + ungrouped).distinctBy {
+        if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}"
+    }
+}
+
+private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long, pageHours: Int = 24) {
     try {
         val rows = JSONArray()
         films.forEach { f ->
@@ -307,7 +320,7 @@ fun MetaMovieApp() {
     var loading by remember { mutableStateOf(initialCache == null) }
     var syncing by remember { mutableStateOf(initialCache != null) }
     var loadingMore by remember { mutableStateOf(false) }
-    var pageHours by remember { mutableIntStateOf(initialCache?.pageHours ?: 8760) }
+    var pageHours by remember { mutableIntStateOf(initialCache?.pageHours ?: 24) }
     var hasMore by remember { mutableStateOf(true) }
     var olderError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -338,7 +351,7 @@ fun MetaMovieApp() {
         val now = System.currentTimeMillis()
         if (films.isEmpty()) {
             loading = true
-            pageHours = 8760
+            pageHours = 24
             fetchCatalog(pageHours) { data, message ->
                 if (data != null) {
                     films = data.distinctBy { "${it.owner}:${it.id}" }
@@ -372,7 +385,7 @@ fun MetaMovieApp() {
         if (loading || loadingMore || !hasMore || tab != 0 || query.isNotBlank() || selected != "همه") return
         loadingMore = true
         olderError = null
-        val nextHours = pageHours + 8760
+        val nextHours = pageHours + 24
         fetchCatalog(nextHours) { data, message ->
             if (data != null) {
                 val known = films.mapTo(mutableSetOf()) { "${it.owner}:${it.id}" }
@@ -389,16 +402,17 @@ fun MetaMovieApp() {
     LaunchedEffect(Unit) { load() }
 
     val categories = listOf("همه", "فیلم", "سریال", "اکشن", "درام", "کمدی", "معمایی", "علمی‌تخیلی")
-    val filtered = films.filter { film ->
+    val visibleCatalog = displayCatalog(films)
+    val filtered = visibleCatalog.filter { film ->
         val kindMatch = when (selected) {
             "همه" -> true
             "فیلم" -> film.kind == "فیلم"
-            "سریال" -> film.kind == "قسمت سریال"
+            "سریال" -> film.kind == "سریال"
             else -> film.genre.contains(selected, ignoreCase = true)
         }
         val textMatch = query.isBlank() || film.title.contains(query, true) ||
             film.originalTitle.contains(query, true) || film.genre.contains(query, true)
-        val tabMatch = tab != 2 || favorites.contains(film.id)
+        val tabMatch = tab != 2 || (if (film.kind == "سریال") films.filter { it.seriesId == film.seriesId }.any { favorites.contains(it.id) } else favorites.contains(film.id))
         kindMatch && textMatch && tabMatch
     }
 
@@ -411,7 +425,7 @@ fun MetaMovieApp() {
                 if (playingUrl != null) {
                     InternalPlayer(url = playingUrl!!, onBack = { playingUrl = null })
                 } else if (chosen != null) {
-                    DetailScreen(chosen!!, favorites.contains(chosen!!.id),
+                    DetailScreen(chosen!!, if (chosen!!.kind == "سریال") films.filter { it.seriesId == chosen!!.seriesId && it.kind == "قسمت سریال" }.sortedWith(compareBy<Film>({ it.season.toIntOrNull() ?: 0 }, { it.episode.toIntOrNull() ?: 0 })) else emptyList(), favorites.contains(chosen!!.id),
                         onFavorite = { toggleFavorite(chosen!!.id) },
                         onBack = { chosen = null; mediaLinks = null; playError = null; downloadMessage = null },
                         playLoading = playLoading, playError = playError,
@@ -464,23 +478,6 @@ fun MetaMovieApp() {
                         IconButton(onClick = { load() }, enabled = !loading && !syncing) { Icon(Icons.Default.Refresh, "به‌روزرسانی", tint = Purple) }
                         Text("M", color = Purple, fontSize = 28.sp, fontWeight = FontWeight.Black)
                     }
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(150.dp)
-                        .background(Brush.linearGradient(listOf(Color(0xFF35105A), Panel, Color(0xFF08070D))), RoundedCornerShape(22.dp)).padding(18.dp)) {
-                        Column(Modifier.align(Alignment.CenterStart)) {
-                            Text("تماشای دنیای سرگرمی", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            Text("فیلم‌ها و سریال‌های آرشیو آپرا", color = Color(0xFFD8C9E8), fontSize = 13.sp)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                when {
-                                    films.isEmpty() -> "در حال دریافت آرشیو آپرا..."
-                                    error != null && films.isNotEmpty() -> "${films.size} عنوان آفلاین • اتصال برقرار نیست"
-                                    loading -> "${films.size} عنوان ذخیره‌شده • بررسی عناوین جدید..."
-                                    syncing -> "${films.size} عنوان ذخیره‌شده • بررسی عناوین جدید..."
-                                    else -> "${films.size} عنوان ذخیره‌شده روی دستگاه"
-                                }, color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp
-                            )
-                        }
-                    }
                     OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         placeholder = { Text("جست‌وجوی فیلم یا سریال...", color = Muted) },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = Purple) }, singleLine = true, shape = RoundedCornerShape(16.dp),
@@ -504,7 +501,7 @@ fun MetaMovieApp() {
                             }
                         }
                         else -> LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(filtered, key = { it.id }) { film -> FilmRow(film, favorites.contains(film.id)) { chosen = film } }
+                            items(filtered, key = { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }) { film -> FilmRow(film, favorites.contains(film.id)) { chosen = film } }
                             if (filtered.isEmpty()) item { Text("موردی پیدا نشد", color = Muted, modifier = Modifier.padding(24.dp)) }
                             if (loadingMore) item { Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Purple); Spacer(Modifier.width(10.dp)); Text("در حال بارگذاری عناوین قدیمی‌تر...", color = Muted) } }
                             if (olderError != null) item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("تلاش دوباره برای عناوین قدیمی‌تر", color = Purple) } }
@@ -546,7 +543,7 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
@@ -572,6 +569,20 @@ private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, 
         if (film.kind == "قسمت سریال") Text("فصل ${film.season}  •  قسمت ${film.episode}", color = Purple, modifier = Modifier.padding(top = 6.dp))
         Text(film.description, color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 14.dp))
         Text("دوبله فارسی: ${if (film.dubbed) "دارد" else "ندارد"}  •  زیرنویس: ${if (film.subtitle) "دارد" else "ندارد"}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+        if (film.kind == "سریال") {
+            Spacer(Modifier.height(18.dp))
+            Text("قسمت‌های سریال (${episodes.size})", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            episodes.forEach { ep ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).background(Panel, RoundedCornerShape(10.dp)).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("فصل ${ep.season} • قسمت ${ep.episode}", color = Purple, fontWeight = FontWeight.Bold)
+                        Text(ep.title, color = Color.White, maxLines = 1)
+                    }
+                    Text("دانلود از صفحه هر قسمت", color = Muted, fontSize = 10.sp)
+                }
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Button(onClick = onPlay, enabled = !playLoading, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
             if (playLoading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White) else Icon(Icons.Default.PlayArrow, null)

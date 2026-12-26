@@ -52,7 +52,8 @@ private val Panel = Color(0xFF171422)
 private val Purple = Color(0xFFB32CFF)
 private val Muted = Color(0xFFAAA5B8)
 private val mainHandler = Handler(Looper.getMainLooper())
-private var cdnBase = ""
+private var cdnPosterBase = ""
+private var cdnBackdropBase = ""
 private const val API_REF = "6491064"
 private fun catalogUrl(hours: Int) = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=" + hours
 
@@ -84,7 +85,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun imageUrl(file: String): String = when { file.startsWith("http") -> file; file.isBlank() || cdnBase.isBlank() -> ""; else -> cdnBase.trimEnd('/') + "/" + file.trimStart('/') }
+private fun imageUrl(file: String, backdrop: Boolean = false): String {
+    if (file.startsWith("http")) return file
+    if (file.isBlank()) return ""
+    val base = if (backdrop) cdnBackdropBase else cdnPosterBase
+    return if (base.isBlank()) "" else base + file.trimStart('/')
+}
 
 private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) {
     thread {
@@ -102,8 +108,9 @@ private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) {
             val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             if (code !in 200..299) throw IllegalStateException("خطای سرور: $code")
             val root = JSONObject(body)
-            val cdnValue = root.optJSONObject("data")?.opt("cdn") ?: root.opt("cdn")
-            cdnBase = when (cdnValue) { is String -> cdnValue; is JSONObject -> cdnValue.optString("poster", cdnValue.optString("base", cdnValue.optString("url"))); else -> "" }
+            val cdnValue = root.optJSONObject("data")?.optJSONObject("cdn") ?: root.optJSONObject("cdn")
+            cdnPosterBase = cdnValue?.optString("poster")?.takeIf { it.isNotBlank() && it != "null" } ?: ""
+            cdnBackdropBase = cdnValue?.optString("backdrop")?.takeIf { it.isNotBlank() && it != "null" } ?: cdnPosterBase
             if (root.optString("status") != "success") throw IllegalStateException(root.optString("message", "پاسخ نامعتبر از آپرا"))
             val rows = root.optJSONObject("data")?.optJSONObject("all_titles")?.optJSONArray("data")
                 ?: throw IllegalStateException("ساختار اطلاعات دریافتی قابل شناسایی نیست")
@@ -357,8 +364,8 @@ private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, 
             IconButton(onClick = onFavorite) { Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "علاقه‌مندی", tint = Purple) }
         }
         Spacer(Modifier.height(16.dp))
-        if (imageUrl(film.backdropFile).isNotBlank()) {
-            AsyncImage(model = imageUrl(film.backdropFile), contentDescription = film.title,
+        if (imageUrl(film.backdropFile, backdrop = true).isNotBlank()) {
+            AsyncImage(model = imageUrl(film.backdropFile, backdrop = true), contentDescription = film.title,
                 modifier = Modifier.fillMaxWidth().height(230.dp), contentScale = ContentScale.Crop)
         } else if (imageUrl(film.posterFile).isNotBlank()) {
             AsyncImage(model = imageUrl(film.posterFile), contentDescription = film.title,

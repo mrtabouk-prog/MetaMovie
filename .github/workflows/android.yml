@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Verify exact Get Affiliate Links endpoint from Postman
+      - name: Verify Get Affiliate Links POST request from Postman
         run: |
           python3 - <<'PY'
           import json,urllib.request,urllib.parse,urllib.error
@@ -22,7 +22,7 @@ jobs:
           for ref in ["2","6491064"]:
             params={"id":item["id"],"type":"movie","ref":ref,"traffic":"1","token":""}
             url=base+"ghost/get/getaffiliateLinks?"+urllib.parse.urlencode(params)
-            req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"MetaMovie-Android/1.2"})
+            req=urllib.request.Request(url,data=b"",method="POST",headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"MetaMovie-Android/1.2"})
             try:
               with urllib.request.urlopen(req,timeout=30) as r:
                 body=r.read().decode("utf-8","replace")

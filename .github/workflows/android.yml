@@ -11,28 +11,28 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Test documented Get Link POST request
+      - name: Discover free affiliate link route
         run: |
           python3 - <<'PY'
           import json,urllib.request,urllib.parse,urllib.error
           base="https://seeko.film/api/v1/"
           q=urllib.request.Request(base+"get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=",headers={"Accept":"application/json","User-Agent":"MetaMovie-Android/1.2"})
-          with urllib.request.urlopen(q,timeout=40) as r: catalog=json.loads(r.read().decode("utf-8-sig"))
-          rows=catalog.get("data",{}).get("all_titles",{}).get("data",[])
-          item=next((x for x in rows if x.get("type")=="movie"),None)
-          if not item: raise SystemExit("No movie available to test")
-          print("SAMPLE_FIELDS",sorted(item.keys()))
-          print("SAMPLE_ID",item.get("id"),"UPERA",item.get("upera"),"OWNER",item.get("owner"))
-          for idname,cid in [("id",item.get("id","")),("upera",item.get("upera",""))]:
-            params={"token":"","id":cid,"type":"movie","mobile":""}
-            url=base+"ghost/GetLink?"+urllib.parse.urlencode(params)
-            req=urllib.request.Request(url,data=b"",method="POST",headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"MetaMovie-Android/1.2"})
-            try:
-              with urllib.request.urlopen(req,timeout=30) as r:
-                body=r.read().decode("utf-8","replace")
-                print("GETLINK_RESULT",idname,r.status,"content-type",r.headers.get("Content-Type"),"body",body[:2000])
-            except urllib.error.HTTPError as e:
-              print("GETLINK_ERROR",idname,e.code,e.read().decode("utf-8","replace")[:2000])
+          with urllib.request.urlopen(q,timeout=40) as r: cat=json.loads(r.read().decode("utf-8-sig"))
+          item=next(x for x in cat["data"]["all_titles"]["data"] if x.get("type")=="movie")
+          params={"ref":"6491064","id":item["id"],"type":"movie","traffic":"1","token":""}
+          paths=["ghost/GetAffiliateLinks","ghost/GetAffiliateLink","ghost/getaffiliatelinks","ghost/getAffiliateLinks","get/GetAffiliateLinks","get/getAffiliateLinks","get/getaffiliatelinks","GetAffiliateLinks","GetAffiliateLink","ghost/GetLinks","ghost/getLinks"]
+          for path in paths:
+            for method in ["GET","POST"]:
+              url=base+path+("?"+urllib.parse.urlencode(params) if method=="GET" else "")
+              data=urllib.parse.urlencode(params).encode() if method=="POST" else None
+              req=urllib.request.Request(url,data=data,method=method,headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"MetaMovie-Android/1.2"})
+              try:
+                with urllib.request.urlopen(req,timeout=10) as r:
+                  body=r.read().decode("utf-8","replace")
+                  print("AFFILIATE_ROUTE",method,path,r.status,r.headers.get("Content-Type"),body[:1200])
+              except urllib.error.HTTPError as e:
+                if e.code != 404: print("AFFILIATE_ROUTE",method,path,e.code,e.read().decode("utf-8","replace")[:1200])
+              except Exception as e: print("AFFILIATE_ROUTE",method,path,"ERR",str(e)[:100])
           PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4

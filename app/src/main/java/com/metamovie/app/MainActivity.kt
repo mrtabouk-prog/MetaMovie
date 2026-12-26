@@ -138,6 +138,42 @@ private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
     }
 }
 
+private fun fetchAffiliateLink(film: Film, onResult: (String?, String?) -> Unit) {
+    thread {
+        try {
+            val contentId = if (film.uperaId.isNotBlank() && film.uperaId != "null") film.uperaId else film.id
+            val contentType = if (film.kind == "فیلم") "movie" else "series"
+            val endpoint = "https://seeko.film/api/v1/ghost/get/getaffiliatelinks?id=" +
+                java.net.URLEncoder.encode(contentId, "UTF-8") + "&type=" + contentType +
+                "&ref=" + API_REF + "&traffic=1&token="
+            val connection = URL(endpoint).openConnection() as HttpURLConnection
+            connection.connectTimeout = 15000
+            connection.readTimeout = 25000
+            connection.setRequestProperty("Accept", "application/json")
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            connection.disconnect()
+            if (code !in 200..299) error("خطای دریافت لینک: $code")
+            val json = JSONObject(body)
+            val links = ArrayList<String>()
+            fun scan(value: Any?, key: String = "") {
+                when (value) {
+                    is JSONObject -> { val keys = value.keys(); while (keys.hasNext()) { val k = keys.next(); scan(value.opt(k), k.lowercase()) } }
+                    is JSONArray -> for (i in 0 until value.length()) scan(value.opt(i), key)
+                    is String -> if (value.startsWith("http") && (key.contains("url") || key.contains("link") || key.contains("stream") || key.contains("play") || key.contains("file"))) links.add(value)
+                }
+            }
+            scan(json)
+            val link = links.firstOrNull { it.contains(".m3u8") || it.contains(".mp4") } ?: links.firstOrNull()
+            if (link == null) error(json.optString("message", "برای این عنوان لینک پخش رایگان ارائه نشده است"))
+            mainHandler.post { onResult(link, null) }
+        } catch (e: Exception) {
+            mainHandler.post { onResult(null, e.message ?: "دریافت لینک پخش ناموفق بود") }
+        }
+    }
+}
+
 @Composable
 fun MetaMovieApp() {
     var films by remember { mutableStateOf<List<Film>>(emptyList()) }
@@ -147,6 +183,9 @@ fun MetaMovieApp() {
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableIntStateOf(0) }
     var chosen by remember { mutableStateOf<Film?>(null) }
+    var playLoading by remember { mutableStateOf(false) }
+    var playError by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val favorites = remember { mutableStateListOf<String>() }
 
     fun load() {
@@ -182,7 +221,14 @@ fun MetaMovieApp() {
                 if (chosen != null) {
                     DetailScreen(chosen!!, favorites.contains(chosen!!.id),
                         onFavorite = { if (favorites.contains(chosen!!.id)) favorites.remove(chosen!!.id) else favorites.add(chosen!!.id) },
-                        onBack = { chosen = null })
+                        onBack = { chosen = null }, playLoading = playLoading, playError = playError, onPlay = {
+                            playLoading = true; playError = null
+                            fetchAffiliateLink(chosen!!) { link, message ->
+                                playLoading = false
+                                if (link != null) { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } catch (_: Exception) { playError = "برنامه‌ای برای پخش این لینک پیدا نشد" } }
+                                else playError = message
+                            }
+                        })
                 } else Column(Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -263,7 +309,7 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit) {
+private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, onPlay: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
@@ -290,9 +336,11 @@ private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, 
         Text(film.description, color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 14.dp))
         Text("دوبله فارسی: ${if (film.dubbed) "دارد" else "ندارد"}  •  زیرنویس: ${if (film.subtitle) "دارد" else "ندارد"}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(18.dp))
-        Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(disabledContainerColor = Color(0xFF382A49))) {
-            Text("پخش آنلاین در مرحله اتصال لینک پخش فعال می‌شود")
+        Button(onClick = onPlay, enabled = !playLoading, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
+            if (playLoading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White) else Icon(Icons.Default.PlayArrow, null)
+            Spacer(Modifier.width(8.dp)); Text("پخش آنلاین")
         }
+        if (playError != null) Text(playError, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 8.dp))
         Text("شناسه محتوا: ${film.uperaId}", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp))
     }
 }

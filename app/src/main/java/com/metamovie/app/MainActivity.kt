@@ -78,7 +78,8 @@ data class Film(
     val season: String,
     val episode: String,
     val dubbed: Boolean,
-    val subtitle: Boolean
+    val subtitle: Boolean,
+    val country: String
 )
 
 class MainActivity : ComponentActivity() {
@@ -140,7 +141,8 @@ private fun parseCatalog(root: JSONObject): List<Film> {
             owner = item.optString("owner"), uperaId = item.optString("upera"),
             seriesId = item.optString("series_id"), season = item.optString("season_number"),
             episode = item.optString("episode_number"), dubbed = item.optInt("dubbed") == 1,
-            subtitle = item.optInt("subbed") == 1
+            subtitle = item.optInt("subbed") == 1,
+            country = item.opt("country")?.let { raw -> if (raw is JSONArray) (0 until raw.length()).map { raw.optString(it) }.filter { it.isNotBlank() }.joinToString("، ") else raw.toString() }?.takeIf { it.isNotBlank() && it != "null" } ?: "نامشخص"
         )
     }
     return result
@@ -219,10 +221,10 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
                 .put("rating",f.rating).put("runtime",f.runtime).put("posterFile",f.posterFile)
                 .put("backdropFile",f.backdropFile).put("owner",f.owner).put("uperaId",f.uperaId)
                 .put("seriesId",f.seriesId).put("season",f.season).put("episode",f.episode)
-                .put("dubbed",f.dubbed).put("subtitle",f.subtitle))
+                .put("dubbed",f.dubbed).put("subtitle",f.subtitle).put("country",f.country))
         }
         val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
-            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",3)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",4)
         context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
             it.write(cache.toString().toByteArray(Charsets.UTF_8))
         }
@@ -244,7 +246,7 @@ private fun readCatalogCache(context: android.content.Context): CatalogCache? {
                 x.optString("kind"),x.optString("year"),x.optString("genre"),x.optString("description"),
                 x.optString("rating"),x.optString("runtime"),x.optString("posterFile"),x.optString("backdropFile"),
                 x.optString("owner"),x.optString("uperaId"),x.optString("seriesId"),x.optString("season"),
-                x.optString("episode"),x.optBoolean("dubbed"),x.optBoolean("subtitle"))
+                x.optString("episode"),x.optBoolean("dubbed"),x.optBoolean("subtitle"),x.optString("country", "نامشخص"))
         }
         CatalogCache(films,root.optLong("lastSync",0L),root.optInt("pageHours",720),root.optInt("catalogVersion",0))
     } catch (_: Exception) { null }
@@ -458,7 +460,9 @@ fun MetaMovieApp() {
     var olderError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     var error by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf("همه") }
+    var yearFilter by remember { mutableStateOf("همه سال‌ها") }
+    var genreFilter by remember { mutableStateOf("همه ژانرها") }
+    var countryFilter by remember { mutableStateOf("همه کشورها") }
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableIntStateOf(0) }
     var chosen by remember { mutableStateOf<Film?>(null) }
@@ -477,7 +481,7 @@ fun MetaMovieApp() {
             downloadOptions.isNotEmpty() -> downloadOptions = emptyList()
             playingUrl != null -> playingUrl = null
             chosen != null -> { chosen = null; mediaLinks = null; playError = null; downloadMessage = null; downloadOptions = emptyList() }
-            tab != 0 -> { tab = 0; selected = "همه"; query = "" }
+            tab != 0 -> { tab = 0; query = ""; yearFilter = "همه سال‌ها"; genreFilter = "همه ژانرها"; countryFilter = "همه کشورها" }
             else -> showExitDialog = true
         }
     }
@@ -498,7 +502,7 @@ fun MetaMovieApp() {
         hasMore = true
         olderError = null
         val now = System.currentTimeMillis()
-        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 3) {
+        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 4) {
             // Safer initial load: limit the response to the most recent 30 days to avoid oversized JSON and memory pressure.
             loading = films.isEmpty()
             syncing = films.isNotEmpty()
@@ -560,23 +564,28 @@ fun MetaMovieApp() {
     }
     LaunchedEffect(Unit) { load() }
 
-    val categories = listOf("همه", "فیلم", "سریال", "اکشن", "درام", "کمدی", "معمایی", "علمی‌تخیلی")
     val visibleCatalog = displayCatalog(films)
+    val yearOptions = listOf("همه سال‌ها") + visibleCatalog.map { it.year }.filter { it != "—" }.distinct().sortedDescending()
+    val genreOptions = listOf("همه ژانرها") + visibleCatalog.flatMap { it.genre.split(',', '،').map(String::trim) }.filter { it.isNotBlank() && it != "بدون ژانر" }.distinct().sorted()
+    val countryOptions = listOf("همه کشورها") + visibleCatalog.flatMap { it.country.split(',', '،').map(String::trim) }.filter { it.isNotBlank() && it != "نامشخص" }.distinct().sorted()
     val filtered = visibleCatalog.filter { film ->
-        val kindMatch = when (selected) {
-            "همه" -> true
-            "فیلم" -> film.kind == "فیلم"
-            "سریال" -> film.kind == "سریال"
-            else -> film.genre.contains(selected, ignoreCase = true)
+        val animation = film.genre.contains("animation", true) || film.genre.contains("انیمیشن") || film.genre.contains("کارتون")
+        val sectionMatch = when (tab) {
+            0 -> film.kind == "فیلم" && !animation
+            1 -> film.kind == "سریال" && !animation
+            2 -> animation
+            3 -> (if (film.kind == "سریال") films.filter { it.seriesId == film.seriesId }.any { favorites.contains(it.id) } else favorites.contains(film.id))
+            else -> true
         }
-        val textMatch = query.isBlank() || film.title.contains(query, true) ||
-            film.originalTitle.contains(query, true) || film.genre.contains(query, true)
-        val tabMatch = tab != 2 || (if (film.kind == "سریال") films.filter { it.seriesId == film.seriesId }.any { favorites.contains(it.id) } else favorites.contains(film.id))
-        kindMatch && textMatch && tabMatch
+        val textMatch = query.isBlank() || film.title.contains(query, true) || film.originalTitle.contains(query, true) || film.genre.contains(query, true)
+        val yearMatch = yearFilter == "همه سال‌ها" || film.year == yearFilter
+        val genreMatch = genreFilter == "همه ژانرها" || film.genre.contains(genreFilter, true)
+        val countryMatch = countryFilter == "همه کشورها" || film.country.contains(countryFilter, true)
+        sectionMatch && textMatch && yearMatch && genreMatch && countryMatch
     }
 
     val lastVisibleIndex by remember { androidx.compose.runtime.derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 } }
-    LaunchedEffect(lastVisibleIndex, filtered.size, loadingMore, loading, tab, query, selected, hasMore, listState.isScrollInProgress) { if (listState.isScrollInProgress && filtered.isNotEmpty() && lastVisibleIndex >= filtered.size - 3) loadOlder() }
+    LaunchedEffect(lastVisibleIndex, filtered.size, loadingMore, loading, tab, query, yearFilter, genreFilter, countryFilter, hasMore, listState.isScrollInProgress) { if (listState.isScrollInProgress && filtered.isNotEmpty() && lastVisibleIndex >= filtered.size - 3) loadOlder() }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Purple, onBackground = Color.White, onSurface = Color.White)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -660,11 +669,13 @@ fun MetaMovieApp() {
                         placeholder = { Text("جست‌وجوی فیلم یا سریال...", color = Muted) },
                         leadingIcon = { Icon(Icons.Default.Search, null, tint = Purple) }, singleLine = true, shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Purple, unfocusedBorderColor = Color(0xFF383244), focusedTextColor = Color.White, unfocusedTextColor = Color.White))
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        categories.forEach { c -> FilterChip(selected = selected == c, onClick = { selected = c; tab = 0 }, label = { Text(c) }) }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterDropdown("سال تولید", yearOptions, yearFilter) { yearFilter = it }
+                        FilterDropdown("ژانر", genreOptions, genreFilter) { genreFilter = it }
+                        FilterDropdown("کشور", countryOptions, countryFilter) { countryFilter = it }
                     }
-                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (tab == 2) "علاقه‌مندی‌ها" else "آرشیو فیلم و سریال", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(when (tab) { 0 -> "فیلم‌ها"; 1 -> "سریال‌ها"; 2 -> "انیمیشن‌ها"; 3 -> "علاقه‌مندی‌ها"; else -> "آرشیو" }, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text("${filtered.size} عنوان", color = Muted, fontSize = 12.sp)
                     }
                     if (tab == 3) {
@@ -687,16 +698,17 @@ fun MetaMovieApp() {
                             if (filtered.isEmpty()) item { Text("موردی پیدا نشد", color = Muted, modifier = Modifier.padding(24.dp)) }
                             if (loadingMore) item { Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Purple); Spacer(Modifier.width(10.dp)); Text("در حال بارگذاری عناوین قدیمی‌تر...", color = Muted) } }
                             if (olderError != null) item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("تلاش دوباره برای عناوین قدیمی‌تر", color = Purple) } }
-                            if (hasMore && !loadingMore && olderError == null && tab == 0 && query.isBlank() && selected == "همه") item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("بارگذاری عناوین قدیمی‌تر", color = Purple) } }
+                            if (hasMore && !loadingMore && olderError == null && tab == 0 && query.isBlank() && yearFilter == "همه سال‌ها" && genreFilter == "همه ژانرها" && countryFilter == "همه کشورها") item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("بارگذاری عناوین قدیمی‌تر", color = Purple) } }
                             if (!hasMore && films.isNotEmpty()) item { Text("پایان آرشیو قابل دریافت", color = Muted, modifier = Modifier.fillMaxWidth().padding(18.dp)) }
                         }
                     }
                     NavigationBar(containerColor = Panel) {
-                        NavigationBarItem(selected = tab == 0, onClick = { tab = 0; selected = "همه" }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("خانه") })
-                        NavigationBarItem(selected = tab == 1, onClick = { tab = 1; selected = "سریال" }, icon = { Icon(Icons.Default.Tv, null) }, label = { Text("سریال‌ها") })
-                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.FavoriteBorder, null) }, label = { Text("علاقه‌مندی") })
-                        NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Text("↓", fontSize = 24.sp, color = if (tab == 3) Purple else Muted) }, label = { Text("درحال دانلود") })
-                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Text("▣", fontSize = 22.sp, color = if (tab == 4) Purple else Muted) }, label = { Text("دانلودشده") })
+                        NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("فیلم") })
+                        NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Tv, null) }, label = { Text("سریال") })
+                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("✦", fontSize = 20.sp) }, label = { Text("انیمیشن") })
+                        NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Default.FavoriteBorder, null) }, label = { Text("علاقه‌مندی") })
+                        NavigationBarItem(selected = tab == 4, onClick = { tab = 4 }, icon = { Text("↓", fontSize = 24.sp) }, label = { Text("درحال دانلود") })
+                        NavigationBarItem(selected = tab == 5, onClick = { tab = 5 }, icon = { Text("▣", fontSize = 22.sp) }, label = { Text("دانلودشده") })
                     }
                 }
             }
@@ -711,6 +723,21 @@ fun MetaMovieApp() {
                     }) { Text("خروج") } },
                     dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("ادامه استفاده") } }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterDropdown(label: String, options: List<String>, selected: String, onSelected: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }) {
+            Text("$label: ${if (selected.startsWith("همه")) "همه" else selected}", color = if (selected.startsWith("همه")) Muted else Purple, maxLines = 1)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { onSelected(option); expanded = false })
             }
         }
     }

@@ -56,7 +56,7 @@ private val mainHandler = Handler(Looper.getMainLooper())
 private var cdnPosterBase = ""
 private var cdnBackdropBase = ""
 private const val API_REF = "6491064"
-private fun catalogUrl() = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour="
+private fun catalogUrl(hours: Int) = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=${hours.coerceIn(24, 720)}"
 
 data class Film(
     val id: String,
@@ -166,7 +166,7 @@ private fun requestCatalog(url: String, onResult: (List<Film>?, String?) -> Unit
 }
 
 private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
-    requestCatalog(catalogUrl(), onResult)
+    requestCatalog(catalogUrl(hours), onResult)
 
 private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
     requestCatalog(newTitlesUrl(hours.coerceIn(24, 8760)), onResult)
@@ -220,7 +220,7 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
                 .put("dubbed",f.dubbed).put("subtitle",f.subtitle))
         }
         val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
-            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",2)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",3)
         context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
             it.write(cache.toString().toByteArray(Charsets.UTF_8))
         }
@@ -389,18 +389,18 @@ fun MetaMovieApp() {
         hasMore = true
         olderError = null
         val now = System.currentTimeMillis()
-        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 2) {
-            // One-time migration: Get ALL Titles is unpaginated; fetch the full available catalog.
+        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 3) {
+            // Safer initial load: limit the response to the most recent 30 days to avoid oversized JSON and memory pressure.
             loading = films.isEmpty()
             syncing = films.isNotEmpty()
-            fetchCatalog(8760) { allData, message ->
+            fetchCatalog(720) { allData, message ->
                 if (allData != null) {
                     val merged = LinkedHashMap<String, Film>()
                     films.forEach { merged["${it.owner}:${it.id}"] = it }
                     allData.forEach { merged["${it.owner}:${it.id}"] = it }
                     films = merged.values.toList()
                     lastSync = now
-                    pageHours = 8760
+                    pageHours = 720
                     saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
                 } else if (films.isEmpty()) error = message

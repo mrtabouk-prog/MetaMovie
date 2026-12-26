@@ -319,7 +319,7 @@ fun MetaMovieApp() {
     var loading by remember { mutableStateOf(initialCache == null) }
     var syncing by remember { mutableStateOf(initialCache != null) }
     var loadingMore by remember { mutableStateOf(false) }
-    var pageHours by remember { mutableIntStateOf(initialCache?.pageHours ?: 24) }
+    var pageHours by remember { mutableIntStateOf(if (initialCache != null && initialCache.films.size <= 2 && initialCache.pageHours >= 8760) 24 else (initialCache?.pageHours ?: 24)) }
     var hasMore by remember { mutableStateOf(true) }
     var olderError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()

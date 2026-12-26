@@ -1,6 +1,8 @@
 package com.metamovie.app
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -21,6 +23,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.*
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +45,8 @@ private val Panel = Color(0xFF171422)
 private val Purple = Color(0xFFB32CFF)
 private val Muted = Color(0xFFAAA5B8)
 private val mainHandler = Handler(Looper.getMainLooper())
+private var cdnBase = ""
+private const val API_REF = "6491064"
 private const val CATALOG_URL = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour="
 
 data class Film(
@@ -71,6 +77,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun imageUrl(file: String): String = when { file.startsWith("http") -> file; file.isBlank() || cdnBase.isBlank() -> ""; else -> cdnBase.trimEnd('/') + "/" + file.trimStart('/') }
+
 private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
     thread {
         var connection: HttpURLConnection? = null
@@ -87,6 +95,8 @@ private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
             val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             if (code !in 200..299) throw IllegalStateException("خطای سرور: $code")
             val root = JSONObject(body)
+            val cdnValue = root.optJSONObject("data")?.opt("cdn") ?: root.opt("cdn")
+            cdnBase = when (cdnValue) { is String -> cdnValue; is JSONObject -> cdnValue.optString("poster", cdnValue.optString("base", cdnValue.optString("url"))); else -> "" }
             if (root.optString("status") != "success") throw IllegalStateException(root.optString("message", "پاسخ نامعتبر از آپرا"))
             val rows = root.optJSONObject("data")?.optJSONObject("all_titles")?.optJSONArray("data")
                 ?: throw IllegalStateException("ساختار اطلاعات دریافتی قابل شناسایی نیست")
@@ -232,8 +242,13 @@ fun MetaMovieApp() {
 @Composable
 private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(18.dp)).clickable { onClick() }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 82.dp, height = 108.dp).background(Brush.linearGradient(listOf(Color(0xFF5C267B), Panel)), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Text("▶", color = Color.White, fontSize = 28.sp)
+        if (imageUrl(film.posterFile).isNotBlank()) {
+            AsyncImage(model = imageUrl(film.posterFile), contentDescription = film.title,
+                modifier = Modifier.size(width = 82.dp, height = 108.dp), contentScale = ContentScale.Crop)
+        } else {
+            Box(Modifier.size(width = 82.dp, height = 108.dp).background(Brush.linearGradient(listOf(Color(0xFF5C267B), Panel)), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Text("▶", color = Color.White, fontSize = 28.sp)
+            }
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -255,8 +270,16 @@ private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, 
             IconButton(onClick = onFavorite) { Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "علاقه‌مندی", tint = Purple) }
         }
         Spacer(Modifier.height(16.dp))
-        Box(Modifier.fillMaxWidth().height(230.dp).background(Brush.linearGradient(listOf(Color(0xFF62218A), Panel)), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-            Text("▶", color = Color.White, fontSize = 64.sp)
+        if (imageUrl(film.backdropFile).isNotBlank()) {
+            AsyncImage(model = imageUrl(film.backdropFile), contentDescription = film.title,
+                modifier = Modifier.fillMaxWidth().height(230.dp), contentScale = ContentScale.Crop)
+        } else if (imageUrl(film.posterFile).isNotBlank()) {
+            AsyncImage(model = imageUrl(film.posterFile), contentDescription = film.title,
+                modifier = Modifier.fillMaxWidth().height(230.dp), contentScale = ContentScale.Crop)
+        } else {
+            Box(Modifier.fillMaxWidth().height(230.dp).background(Brush.linearGradient(listOf(Color(0xFF62218A), Panel)), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                Text("▶", color = Color.White, fontSize = 64.sp)
+            }
         }
         Spacer(Modifier.height(20.dp))
         Text(film.title, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)

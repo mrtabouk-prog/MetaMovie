@@ -36,6 +36,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import org.json.JSONObject
 import org.json.JSONArray
 import java.net.HttpURLConnection
@@ -145,9 +149,8 @@ private fun fetchAffiliateLink(film: Film, onResult: (String?, String?) -> Unit)
         try {
             val contentId = if (film.uperaId.isNotBlank() && film.uperaId != "null") film.uperaId else film.id
             val contentType = if (film.kind == "فیلم") "movie" else "series"
-            val endpoint = "https://seeko.film/api/v1/ghost/get/getaffiliatelinks?id=" +
-                java.net.URLEncoder.encode(contentId, "UTF-8") + "&type=" + contentType +
-                "&ref=" + API_REF + "&traffic=1&token="
+            val endpoint = "https://seeko.film/api/v1/ghost/GetLink?token=&id=" +
+                java.net.URLEncoder.encode(contentId, "UTF-8") + "&type=" + contentType + "&mobile="
             val connection = URL(endpoint).openConnection() as HttpURLConnection
             connection.connectTimeout = 15000
             connection.readTimeout = 25000
@@ -187,6 +190,7 @@ fun MetaMovieApp() {
     var chosen by remember { mutableStateOf<Film?>(null) }
     var playLoading by remember { mutableStateOf(false) }
     var playError by remember { mutableStateOf<String?>(null) }
+    var playingUrl by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = remember { context.getSharedPreferences("metamovie_settings", android.content.Context.MODE_PRIVATE) }
     val favorites = remember { mutableStateListOf<String>().apply {
@@ -227,14 +231,16 @@ fun MetaMovieApp() {
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Purple, onBackground = Color.White, onSurface = Color.White)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Surface(Modifier.fillMaxSize(), color = Night) {
-                if (chosen != null) {
+                if (playingUrl != null) {
+                    InternalPlayer(url = playingUrl!!, onBack = { playingUrl = null })
+                } else if (chosen != null) {
                     DetailScreen(chosen!!, favorites.contains(chosen!!.id),
                         onFavorite = { toggleFavorite(chosen!!.id) },
                         onBack = { chosen = null }, playLoading = playLoading, playError = playError, onPlay = {
                             playLoading = true; playError = null
                             fetchAffiliateLink(chosen!!) { link, message ->
                                 playLoading = false
-                                if (link != null) { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } catch (_: Exception) { playError = "برنامه‌ای برای پخش این لینک پیدا نشد" } }
+                                if (link != null) { playingUrl = link }
                                 else playError = message
                             }
                         })
@@ -351,5 +357,23 @@ private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, 
         }
         if (playError != null) Text(playError, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 8.dp))
         Text("شناسه محتوا: ${film.uperaId}", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp))
+    }
+}
+
+@Composable
+private fun InternalPlayer(url: String, onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val player = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(url))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Text("‹  بازگشت", color = Color.White, modifier = Modifier.clickable { onBack() }.padding(16.dp))
+        AndroidView(factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = true } },
+            modifier = Modifier.fillMaxWidth().weight(1f))
     }
 }

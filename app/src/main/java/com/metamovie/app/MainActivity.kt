@@ -53,7 +53,7 @@ private val Muted = Color(0xFFAAA5B8)
 private val mainHandler = Handler(Looper.getMainLooper())
 private var cdnBase = ""
 private const val API_REF = "6491064"
-private const val CATALOG_URL = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour="
+private const val CATALOG_URL = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=8760"
 
 data class Film(
     val id: String,
@@ -259,7 +259,7 @@ fun MetaMovieApp() {
                             Text("تماشای دنیای سرگرمی", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                             Text("فیلم‌ها و سریال‌های آرشیو آپرا", color = Color(0xFFD8C9E8), fontSize = 13.sp)
                             Spacer(Modifier.height(10.dp))
-                            Text(if (films.isNotEmpty()) "${films.size} عنوان دریافت‌شده از آپرا" else "در حال دریافت آرشیو...", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(if (films.isNotEmpty()) "${films.size} عنوان دریافت‌شده از آپرا" else "در حال دریافت فیلم‌ها و سریال‌ها...", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                     OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

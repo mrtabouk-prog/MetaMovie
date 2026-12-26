@@ -11,41 +11,37 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Check paginated Upera catalogue methods
+      - name: Probe Upera paginated sort endpoints
         run: |
           python3 - <<'PY'
           import json, urllib.request, urllib.error
-          base = "https://seeko.film/api/v1/get/"
-          candidates = [
-              "getMovies?page=1&traffic=1",
-              "getSeries?page=1&traffic=1",
-              "movies?page=1&traffic=1",
-              "series?page=1&traffic=1",
-              "getMovies?limit=20&page=1&traffic=1",
-              "getSeries?limit=20&page=1&traffic=1",
+          base = "https://seeko.film/api/v1/"
+          paths = [
+              "get/series/sort?traffic=1&page=1",
+              "get/movie/sort?traffic=1&page=1",
+              "get/movies/sort?traffic=1&page=1",
+              "series/sort?traffic=1&page=1",
+              "movie/sort?traffic=1&page=1",
+              "get/series/sort?sort_by=created_at&traffic=1",
+              "get/movie/sort?sort_by=created_at&traffic=1",
           ]
-          for path in candidates:
-              req = urllib.request.Request(base + path, headers={"Accept":"application/json","User-Agent":"Mozilla/5.0 MetaMovie/1.1","Accept-Encoding":"identity"})
+          for path in paths:
+              req=urllib.request.Request(base+path,headers={"Accept":"application/json","User-Agent":"Mozilla/5.0 MetaMovie/1.1","Accept-Encoding":"identity"})
               try:
-                  with urllib.request.urlopen(req, timeout=20) as r:
-                      body = r.read(1000000)
+                  with urllib.request.urlopen(req,timeout=15) as r:
+                      body=r.read(100000)
                       try:
                           j=json.loads(body.decode("utf-8-sig"))
                           d=j.get("data")
-                          print("PROBE",path,"HTTP",r.status,"status",j.get("status"),"data_type",type(d).__name__,"keys",list(d.keys())[:8] if isinstance(d,dict) else "","bytes_read",len(body))
+                          print("PROBE",path,"HTTP",r.status,"status",j.get("status"),"keys",list(j.keys()),"data_type",type(d).__name__,"bytes",len(body))
                       except Exception:
-                          print("PROBE",path,"HTTP",r.status,"non_json_prefix",body[:100])
+                          print("PROBE",path,"HTTP",r.status,"prefix",body[:120])
               except urllib.error.HTTPError as e:
                   print("PROBE",path,"HTTP",e.code)
               except Exception as e:
                   print("PROBE",path,"ERROR",type(e).__name__,str(e))
-          doc = urllib.request.urlopen("https://documenter.getpostman.com/view/11705060/TVeiEBTs", timeout=30).read().decode("utf-8", "ignore")
-          print("POSTMAN_DOC_HTML_BYTES:", len(doc))
-          for term in ["getAllTitles", "Get Movies", "Get Series", "getNewTitles", "getMovies"]:
-              pos=doc.find(term)
-              print("POSTMAN_DOC_TERM:", term, "FOUND_AT:", pos, "CONTEXT:", doc[max(0,pos-250):pos+500] if pos >= 0 else "")
           PY
-      - name: Set up JDK 17
+      - name: Set up JDK 17      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin

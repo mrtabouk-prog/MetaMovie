@@ -703,7 +703,7 @@ fun MetaMovieApp() {
                 if (playingUrl != null) {
                     InternalPlayer(url = playingUrl!!, onBack = { playingUrl = null })
                 } else if (chosen != null) {
-                    val detailFilm = detailFilm
+                    val detailFilm = chosen!!
                     DetailScreen(detailFilm, if (detailFilm.kind == "سریال") films.filter { it.kind == "قسمت سریال" && seriesGroupKey(it) == detailFilm.seriesId }.distinctBy { "${it.owner}:${it.id}" }.sortedWith(compareBy<Film>({ it.season.toIntOrNull() ?: 0 }, { it.episode.toIntOrNull() ?: 0 })) else emptyList(), favorites.contains(detailFilm.id),
                         onFavorite = { toggleFavorite(detailFilm.id) },
                         onBack = { chosen = null; mediaLinks = null; playError = null; downloadMessage = null; downloadOptions = emptyList() },

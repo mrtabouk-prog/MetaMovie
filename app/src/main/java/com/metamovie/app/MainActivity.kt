@@ -12,8 +12,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.*
@@ -23,69 +25,248 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 private val Night = Color(0xFF090811)
 private val Panel = Color(0xFF171422)
 private val Purple = Color(0xFFB32CFF)
 private val Muted = Color(0xFFAAA5B8)
-data class Film(val title: String, val kind: String, val year: String, val genre: String, val description: String)
-private val samples = listOf(
- Film("شهر خاموش","فیلم","۲۰۲۶","درام","داستانی رازآلود در شهری که هیچ‌کس حقیقت را به یاد نمی‌آورد."),
- Film("آخرین مدار","فیلم","۲۰۲۵","علمی‌تخیلی","سفری پرمخاطره به مرزهای ناشناخته فضا."),
- Film("سایه‌ها","سریال","۲۰۲۶","معمایی","پرونده‌ای تازه در هر قسمت و رازی بزرگ در پس همه آن‌ها."),
- Film("خط پایان","سریال","۲۰۲۴","اکشن","رقابتی نفس‌گیر برای رسیدن به حقیقت.")
+private const val CATALOG_URL = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour="
+
+data class Film(
+    val id: String,
+    val title: String,
+    val originalTitle: String,
+    val kind: String,
+    val year: String,
+    val genre: String,
+    val description: String,
+    val rating: String,
+    val runtime: String,
+    val posterFile: String,
+    val backdropFile: String,
+    val owner: String,
+    val uperaId: String,
+    val seriesId: String,
+    val season: String,
+    val episode: String,
+    val dubbed: Boolean,
+    val subtitle: Boolean
 )
+
 class MainActivity : ComponentActivity() {
- override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { MetaMovieApp() } }
-}
-@Composable fun MetaMovieApp() {
- var selected by remember { mutableStateOf("همه") }; var query by remember { mutableStateOf("") }; var tab by remember { mutableIntStateOf(0) }; var chosen by remember { mutableStateOf<Film?>(null) }
- val categories=listOf("همه","فیلم","سریال","اکشن","درام","معمایی")
- val filtered=samples.filter { (selected=="همه" || it.kind==selected || it.genre==selected) && (query.isBlank() || it.title.contains(query) || it.genre.contains(query)) }
- MaterialTheme(colorScheme=darkColorScheme(background=Night,surface=Panel,primary=Purple,onBackground=Color.White,onSurface=Color.White)) {
-  CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-   Surface(Modifier.fillMaxSize(),color=Night) {
-    if(chosen!=null) DetailScreen(chosen!!){chosen=null} else Column(Modifier.fillMaxSize()) {
-     Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=18.dp),verticalAlignment=Alignment.CenterVertically) {
-      Column(Modifier.weight(1f)){Text("MetaMovie",fontSize=27.sp,fontWeight=FontWeight.Black,color=Color.White);Text("دنیای فیلم و سریال",color=Muted,fontSize=12.sp)}
-      Text("M",color=Purple,fontSize=28.sp,fontWeight=FontWeight.Black)
-     }
-     Box(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(168.dp).background(Brush.linearGradient(listOf(Color(0xFF35105A),Panel,Color(0xFF08070D))),RoundedCornerShape(22.dp)).padding(18.dp)) {
-      Column(Modifier.align(Alignment.CenterStart)){Text("تماشای بی‌وقفه",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold);Text("فیلم‌ها و سریال‌های مورد علاقه‌ات",color=Color(0xFFD8C9E8),fontSize=13.sp);Spacer(Modifier.height(12.dp));Text("آرشیو آپرا به‌زودی",color=Purple,fontWeight=FontWeight.Bold,fontSize=12.sp)}
-     }
-     OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=14.dp),placeholder={Text("جست‌وجوی فیلم یا سریال...",color=Muted)},leadingIcon={Icon(Icons.Default.Search,null,tint=Purple)},singleLine=true,shape=RoundedCornerShape(16.dp),colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=Purple,unfocusedBorderColor=Color(0xFF383244),focusedTextColor=Color.White,unfocusedTextColor=Color.White))
-     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){categories.forEach{c->FilterChip(selected=selected==c,onClick={selected=c},label={Text(c)})}}
-     Text("پیشنهاد MetaMovie",Modifier.padding(start=20.dp,top=18.dp,bottom=10.dp),fontSize=18.sp,fontWeight=FontWeight.Bold)
-     LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(horizontal=16.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-      items(filtered){film->FilmRow(film){chosen=film}}
-      if(filtered.isEmpty()) item{Text("موردی پیدا نشد",color=Muted,modifier=Modifier.padding(24.dp))}
-     }
-     NavigationBar(containerColor=Panel){
-      NavigationBarItem(selected=tab==0,onClick={tab=0},icon={Icon(Icons.Default.Home,null)},label={Text("خانه")})
-      NavigationBarItem(selected=tab==1,onClick={tab=1;selected="سریال"},icon={Icon(Icons.Default.Tv,null)},label={Text("سریال‌ها")})
-      NavigationBarItem(selected=tab==2,onClick={tab=2},icon={Icon(Icons.Default.FavoriteBorder,null)},label={Text("علاقه‌مندی")})
-     }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MetaMovieApp() }
     }
-   }
-  }
- }
 }
-@Composable private fun FilmRow(film:Film,onClick:()->Unit){
- Row(Modifier.fillMaxWidth().background(Panel,RoundedCornerShape(18.dp)).clickable{onClick()}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-  Box(Modifier.size(width=82.dp,height=108.dp).background(Brush.linearGradient(listOf(Color(0xFF5C267B),Panel)),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Text("▶",color=Color.White,fontSize=28.sp)}
-  Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text(film.title,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold);Text("${film.kind} • ${film.year} • ${film.genre}",color=Purple,fontSize=12.sp);Spacer(Modifier.height(7.dp));Text(film.description,color=Muted,fontSize=12.sp,maxLines=2)}
- }
+
+private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
+    thread {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(CATALOG_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 25000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "MetaMovie-Android/1.0")
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (code !in 200..299) throw IllegalStateException("خطای سرور: $code")
+            val root = JSONObject(body)
+            if (root.optString("status") != "success") throw IllegalStateException(root.optString("message", "پاسخ نامعتبر از آپرا"))
+            val rows = root.optJSONObject("data")?.optJSONObject("all_titles")?.optJSONArray("data")
+                ?: throw IllegalStateException("ساختار اطلاعات دریافتی قابل شناسایی نیست")
+            val result = ArrayList<Film>()
+            for (i in 0 until rows.length()) {
+                val item = rows.optJSONObject(i) ?: continue
+                val type = item.optString("type")
+                if (type != "movie" && type != "episode") continue
+                val title = item.optString("name_fa").takeIf { it.isNotBlank() && it != "null" } ?: item.optString("name")
+                val original = item.optString("name")
+                result += Film(
+                    id = item.optString("id"),
+                    title = title,
+                    originalTitle = original,
+                    kind = if (type == "movie") "فیلم" else "قسمت سریال",
+                    year = item.optString("year").takeIf { it != "0" } ?: "—",
+                    genre = item.optString("genre").replace(",", "، ").ifBlank { "بدون ژانر" },
+                    description = item.optString("overview_fa").takeIf { it.isNotBlank() && it != "null" }
+                        ?: item.optString("overview").ifBlank { "توضیحی برای این عنوان ثبت نشده است." },
+                    rating = item.opt("rate")?.toString()?.takeIf { it != "null" } ?: "—",
+                    runtime = item.opt("exact_runtime")?.toString()?.takeIf { it != "null" } ?: "—",
+                    posterFile = item.optString("poster"),
+                    backdropFile = item.optString("backdrop"),
+                    owner = item.optString("owner"),
+                    uperaId = item.optString("upera"),
+                    seriesId = item.optString("series_id"),
+                    season = item.optString("season_number"),
+                    episode = item.optString("episode_number"),
+                    dubbed = item.optInt("dubbed") == 1,
+                    subtitle = item.optInt("subbed") == 1
+                )
+            }
+            onResult(result, null)
+        } catch (e: Exception) {
+            onResult(null, e.message ?: "ارتباط با آپرا برقرار نشد")
+        } finally {
+            connection?.disconnect()
+        }
+    }
 }
-@Composable private fun DetailScreen(film:Film,onBack:()->Unit){
- Column(Modifier.fillMaxSize().padding(20.dp)){
-  Text("‹  بازگشت",color=Purple,modifier=Modifier.clickable{onBack()}.padding(vertical=10.dp));Spacer(Modifier.height(22.dp))
-  Box(Modifier.fillMaxWidth().height(260.dp).background(Brush.linearGradient(listOf(Color(0xFF62218A),Panel)),RoundedCornerShape(24.dp)),contentAlignment=Alignment.Center){Text("▶",color=Color.White,fontSize=64.sp)}
-  Spacer(Modifier.height(22.dp));Text(film.title,color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold);Text("${film.kind} • ${film.year} • ${film.genre}",color=Purple);Spacer(Modifier.height(12.dp));Text(film.description,color=Muted,fontSize=15.sp);Spacer(Modifier.height(24.dp))
-  Button(onClick={},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Purple)){Text("پخش آنلاین (پس از اتصال سرویس)")}
-  Text("اطلاعات این نسخه نمایشی است؛ پخش واقعی پس از اتصال API آپرا فعال می‌شود.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=12.dp))
- }
+
+@Composable
+fun MetaMovieApp() {
+    var films by remember { mutableStateOf<List<Film>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf("همه") }
+    var query by remember { mutableStateOf("") }
+    var tab by remember { mutableIntStateOf(0) }
+    var chosen by remember { mutableStateOf<Film?>(null) }
+    val favorites = remember { mutableStateListOf<String>() }
+
+    fun load() {
+        loading = true
+        error = null
+        fetchCatalog { data, message ->
+            if (data != null) {
+                films = data
+                error = null
+            } else error = message
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) { load() }
+
+    val categories = listOf("همه", "فیلم", "سریال", "اکشن", "درام", "کمدی", "معمایی", "علمی‌تخیلی")
+    val filtered = films.filter { film ->
+        val kindMatch = when (selected) {
+            "همه" -> true
+            "فیلم" -> film.kind == "فیلم"
+            "سریال" -> film.kind == "قسمت سریال"
+            else -> film.genre.contains(selected, ignoreCase = true)
+        }
+        val textMatch = query.isBlank() || film.title.contains(query, true) ||
+            film.originalTitle.contains(query, true) || film.genre.contains(query, true)
+        val tabMatch = tab != 2 || favorites.contains(film.id)
+        kindMatch && textMatch && tabMatch
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Purple, onBackground = Color.White, onSurface = Color.White)) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Surface(Modifier.fillMaxSize(), color = Night) {
+                if (chosen != null) {
+                    DetailScreen(chosen!!, favorites.contains(chosen!!.id),
+                        onFavorite = { if (favorites.contains(chosen!!.id)) favorites.remove(chosen!!.id) else favorites.add(chosen!!.id) },
+                        onBack = { chosen = null })
+                } else Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("MetaMovie", fontSize = 27.sp, fontWeight = FontWeight.Black, color = Color.White)
+                            Text("دنیای فیلم و سریال", color = Muted, fontSize = 12.sp)
+                        }
+                        IconButton(onClick = { load() }, enabled = !loading) { Icon(Icons.Default.Refresh, "به‌روزرسانی", tint = Purple) }
+                        Text("M", color = Purple, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                    }
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(150.dp)
+                        .background(Brush.linearGradient(listOf(Color(0xFF35105A), Panel, Color(0xFF08070D))), RoundedCornerShape(22.dp)).padding(18.dp)) {
+                        Column(Modifier.align(Alignment.CenterStart)) {
+                            Text("تماشای دنیای سرگرمی", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text("فیلم‌ها و سریال‌های آرشیو آپرا", color = Color(0xFFD8C9E8), fontSize = 13.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Text(if (films.isNotEmpty()) "${films.size} عنوان دریافت‌شده از آپرا" else "در حال دریافت آرشیو...", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                    OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        placeholder = { Text("جست‌وجوی فیلم یا سریال...", color = Muted) },
+                        leadingIcon = { Icon(Icons.Default.Search, null, tint = Purple) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Purple, unfocusedBorderColor = Color(0xFF383244), focusedTextColor = Color.White, unfocusedTextColor = Color.White))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        categories.forEach { c -> FilterChip(selected = selected == c, onClick = { selected = c; tab = 0 }, label = { Text(c) }) }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (tab == 2) "علاقه‌مندی‌ها" else "آرشیو فیلم و سریال", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("${filtered.size} عنوان", color = Muted, fontSize = 12.sp)
+                    }
+                    when {
+                        loading && films.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(color = Purple); Spacer(Modifier.height(12.dp)); Text("در حال دریافت اطلاعات از آپرا...", color = Muted) }
+                        }
+                        error != null && films.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("اتصال به آرشیو برقرار نشد", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text(error ?: "", color = Muted, modifier = Modifier.padding(vertical = 12.dp))
+                                Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = Purple)) { Text("تلاش دوباره") }
+                            }
+                        }
+                        else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(filtered, key = { it.id }) { film -> FilmRow(film, favorites.contains(film.id)) { chosen = film } }
+                            if (filtered.isEmpty()) item { Text("موردی پیدا نشد", color = Muted, modifier = Modifier.padding(24.dp)) }
+                        }
+                    }
+                    NavigationBar(containerColor = Panel) {
+                        NavigationBarItem(selected = tab == 0, onClick = { tab = 0; selected = "همه" }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("خانه") })
+                        NavigationBarItem(selected = tab == 1, onClick = { tab = 1; selected = "سریال" }, icon = { Icon(Icons.Default.Tv, null) }, label = { Text("سریال‌ها") })
+                        NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Default.FavoriteBorder, null) }, label = { Text("علاقه‌مندی") })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(18.dp)).clickable { onClick() }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 82.dp, height = 108.dp).background(Brush.linearGradient(listOf(Color(0xFF5C267B), Panel)), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Text("▶", color = Color.White, fontSize = 28.sp)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(film.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+            Text("${film.kind} • ${film.year} • ${film.genre}", color = Purple, fontSize = 11.sp, maxLines = 2)
+            Spacer(Modifier.height(6.dp))
+            Text(film.description, color = Muted, fontSize = 12.sp, maxLines = 2)
+            Text("★ ${film.rating}  •  ${film.runtime} دقیقه", color = Color(0xFFFFD166), fontSize = 11.sp)
+        }
+        if (favorite) Icon(Icons.Default.Favorite, null, tint = Purple, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun DetailScreen(film: Film, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
+            IconButton(onClick = onFavorite) { Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "علاقه‌مندی", tint = Purple) }
+        }
+        Spacer(Modifier.height(16.dp))
+        Box(Modifier.fillMaxWidth().height(230.dp).background(Brush.linearGradient(listOf(Color(0xFF62218A), Panel)), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+            Text("▶", color = Color.White, fontSize = 64.sp)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(film.title, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text(film.originalTitle, color = Muted, fontSize = 13.sp)
+        Text("${film.kind} • ${film.year} • ${film.genre}", color = Purple, modifier = Modifier.padding(top = 8.dp))
+        Text("★ ${film.rating}     مدت: ${film.runtime} دقیقه", color = Color(0xFFFFD166), modifier = Modifier.padding(top = 8.dp))
+        if (film.kind == "قسمت سریال") Text("فصل ${film.season}  •  قسمت ${film.episode}", color = Purple, modifier = Modifier.padding(top = 6.dp))
+        Text(film.description, color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 14.dp))
+        Text("دوبله فارسی: ${if (film.dubbed) "دارد" else "ندارد"}  •  زیرنویس: ${if (film.subtitle) "دارد" else "ندارد"}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+        Spacer(Modifier.height(18.dp))
+        Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(disabledContainerColor = Color(0xFF382A49))) {
+            Text("پخش آنلاین در مرحله اتصال لینک پخش فعال می‌شود")
+        }
+        Text("شناسه محتوا: ${film.uperaId}", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp))
+    }
 }

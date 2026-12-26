@@ -20,6 +20,23 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Verify Upera affiliate-link request
+        continue-on-error: true
+        run: |
+          status=$(curl -sS --max-time 30 -X POST -H 'Accept: application/json' -H 'Content-Type: application/x-www-form-urlencoded' -o /tmp/affiliate-response.json -w '%{http_code}' 'https://seeko.film/api/v1/ghost/get/getaffiliatelinks?id=c05ab460-fb94-11f1-a210-07b564b09c20&type=movie&ref=6491064&traffic=1&token=')
+          echo "AFFILIATE_HTTP_STATUS=$status"
+          python3 - <<'PY'
+          import json
+          try:
+              data=json.load(open('/tmp/affiliate-response.json', encoding='utf-8'))
+              print("API_STATUS=", data.get("status"))
+              print("MESSAGE=", data.get("message"))
+              print("ERRORS=", data.get("errors"))
+              payload=data.get("data")
+              print("DATA_KEYS=", list(payload.keys()) if isinstance(payload, dict) else type(payload).__name__)
+          except Exception as exc:
+              print("RESPONSE_PARSE_ERROR=", str(exc))
+          PY
       - name: Build debug and release APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
       - name: Upload debug APK

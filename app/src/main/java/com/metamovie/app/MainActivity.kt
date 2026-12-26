@@ -254,6 +254,7 @@ fun MetaMovieApp() {
     var films by remember { mutableStateOf(initialCache?.films ?: emptyList()) }
     var lastSync by remember { mutableLongStateOf(initialCache?.lastSync ?: 0L) }
     var loading by remember { mutableStateOf(initialCache == null) }
+    var syncing by remember { mutableStateOf(initialCache != null) }
     var loadingMore by remember { mutableStateOf(false) }
     var pageHours by remember { mutableIntStateOf(initialCache?.pageHours ?: 8760) }
     var hasMore by remember { mutableStateOf(true) }
@@ -295,6 +296,7 @@ fun MetaMovieApp() {
             }
         } else {
             loading = false
+            syncing = true
             val hoursSinceSync = if (lastSync <= 0L) 24 else
                 (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, 8760)
             fetchNewTitles(hoursSinceSync) { data, message ->
@@ -308,6 +310,7 @@ fun MetaMovieApp() {
                     error = null
                 } else if (films.isEmpty()) error = message
                 loading = false
+                syncing = false
             }
         }
     }
@@ -370,7 +373,7 @@ fun MetaMovieApp() {
                             Text("MetaMovie", fontSize = 27.sp, fontWeight = FontWeight.Black, color = Color.White)
                             Text("دنیای فیلم و سریال", color = Muted, fontSize = 12.sp)
                         }
-                        IconButton(onClick = { load() }, enabled = !loading) { Icon(Icons.Default.Refresh, "به‌روزرسانی", tint = Purple) }
+                        IconButton(onClick = { load() }, enabled = !loading && !syncing) { Icon(Icons.Default.Refresh, "به‌روزرسانی", tint = Purple) }
                         Text("M", color = Purple, fontSize = 28.sp, fontWeight = FontWeight.Black)
                     }
                     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(150.dp)
@@ -383,6 +386,7 @@ fun MetaMovieApp() {
                                 when {
                                     films.isEmpty() -> "در حال دریافت آرشیو آپرا..."
                                     loading -> "${films.size} عنوان ذخیره‌شده • بررسی عناوین جدید..."
+                                    syncing -> "${films.size} عنوان ذخیره‌شده • بررسی عناوین جدید..."
                                     else -> "${films.size} عنوان ذخیره‌شده روی دستگاه"
                                 }, color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp
                             )

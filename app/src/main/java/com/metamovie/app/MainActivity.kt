@@ -348,73 +348,56 @@ fun MetaMovieApp() {
         hasMore = true
         olderError = null
         val now = System.currentTimeMillis()
-        val fullArchiveHours = 8760
         if (films.isEmpty()) {
             loading = true
-            pageHours = fullArchiveHours
-            fetchCatalog(fullArchiveHours) { data, message ->
+            pageHours = 24
+            fetchCatalog(24) { data, message ->
                 if (data != null) {
                     films = data.distinctBy { "${it.owner}:${it.id}" }
                     lastSync = now
-                    pageHours = fullArchiveHours
+                    pageHours = 24
                     saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
                 } else error = message
                 loading = false
             }
         } else {
+            // Show cached titles immediately; only request titles added since last visit.
             loading = false
             syncing = true
             val hoursSinceSync = if (lastSync <= 0L) 24 else
-                (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, fullArchiveHours)
+                (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, 8760)
             fetchNewTitles(hoursSinceSync) { newData, newMessage ->
-                val merged = LinkedHashMap<String, Film>()
-                films.forEach { merged["${it.owner}:${it.id}"] = it }
-                newData.orEmpty().forEach { merged["${it.owner}:${it.id}"] = it }
-                films = merged.values.toList()
                 if (newData != null) {
+                    val merged = LinkedHashMap<String, Film>()
+                    films.forEach { merged["${it.owner}:${it.id}"] = it }
+                    newData.forEach { merged["${it.owner}:${it.id}"] = it }
+                    films = merged.values.toList()
                     lastSync = now
                     error = null
                 } else error = newMessage
-
-                // Older app installs may only have cached the first 24 hours.
-                // Backfill the archive once in the background without blocking cached content.
-                if (pageHours < fullArchiveHours) {
-                    fetchCatalog(fullArchiveHours) { archiveData, archiveMessage ->
-                        if (archiveData != null) {
-                            val all = LinkedHashMap<String, Film>()
-                            films.forEach { all["${it.owner}:${it.id}"] = it }
-                            archiveData.forEach { all["${it.owner}:${it.id}"] = it }
-                            films = all.values.toList()
-                            pageHours = fullArchiveHours
-                            saveCatalogCache(context, films, lastSync, pageHours)
-                        } else if (error == null) {
-                            error = archiveMessage ?: "دریافت آرشیو قدیمی‌تر ناموفق بود"
-                        }
-                        saveCatalogCache(context, films, lastSync, pageHours)
-                        syncing = false
-                    }
-                } else {
-                    saveCatalogCache(context, films, lastSync, pageHours)
-                    syncing = false
-                }
+                saveCatalogCache(context, films, lastSync, pageHours)
+                syncing = false
             }
         }
     }
     fun loadOlder() {
         if (loading || loadingMore || !hasMore || tab != 0 || query.isNotBlank() || selected != "همه") return
+        val nextHours = (pageHours + 24).coerceAtMost(8760)
+        if (nextHours <= pageHours) { hasMore = false; return }
         loadingMore = true
         olderError = null
-        val nextHours = pageHours + 24
         fetchCatalog(nextHours) { data, message ->
             if (data != null) {
                 val known = films.mapTo(mutableSetOf()) { "${it.owner}:${it.id}" }
                 val older = data.filter { known.add("${it.owner}:${it.id}") }
-                if (older.isEmpty()) hasMore = false else {
+                pageHours = nextHours
+                if (older.isNotEmpty()) {
                     films = films + older
-                    pageHours = nextHours
                     saveCatalogCache(context, films, lastSync, pageHours)
                 }
+                // Stop only at the API's supported look-back boundary.
+                if (nextHours >= 8760) hasMore = false
             } else olderError = message ?: "دریافت عناوین قدیمی‌تر ناموفق بود"
             loadingMore = false
         }
@@ -437,7 +420,7 @@ fun MetaMovieApp() {
     }
 
     val lastVisibleIndex by remember { androidx.compose.runtime.derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 } }
-    LaunchedEffect(lastVisibleIndex, filtered.size, loadingMore, loading, tab, query, selected, hasMore) { if (filtered.isNotEmpty() && lastVisibleIndex >= filtered.size - 5) loadOlder() }
+    LaunchedEffect(lastVisibleIndex, filtered.size, loadingMore, loading, tab, query, selected, hasMore, listState.isScrollInProgress) { if (listState.isScrollInProgress && filtered.isNotEmpty() && lastVisibleIndex >= filtered.size - 3) loadOlder() }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Purple, onBackground = Color.White, onSurface = Color.White)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -538,6 +521,7 @@ fun MetaMovieApp() {
                             if (filtered.isEmpty()) item { Text("موردی پیدا نشد", color = Muted, modifier = Modifier.padding(24.dp)) }
                             if (loadingMore) item { Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Purple); Spacer(Modifier.width(10.dp)); Text("در حال بارگذاری عناوین قدیمی‌تر...", color = Muted) } }
                             if (olderError != null) item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("تلاش دوباره برای عناوین قدیمی‌تر", color = Purple) } }
+                            if (hasMore && !loadingMore && olderError == null && tab == 0 && query.isBlank() && selected == "همه") item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("بارگذاری عناوین قدیمی‌تر", color = Purple) } }
                             if (!hasMore && films.isNotEmpty()) item { Text("پایان آرشیو قابل دریافت", color = Muted, modifier = Modifier.fillMaxWidth().padding(18.dp)) }
                         }
                     }

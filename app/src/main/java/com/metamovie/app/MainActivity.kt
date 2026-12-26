@@ -322,7 +322,7 @@ private data class MediaLinks(
     val downloadOptions: List<DownloadOption> = emptyList()
 )
 
-private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> Unit, onSizes: ((List<DownloadOption>) -> Unit)? = null) {
+private fun fetchAffiliateLinks(film: Film, onSizes: ((List<DownloadOption>) -> Unit)? = null, onResult: (MediaLinks?, String?) -> Unit) {
     thread {
         var connection: HttpURLConnection? = null
         try {

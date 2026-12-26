@@ -184,6 +184,11 @@ private fun fetchAffiliateLink(film: Film, onResult: (String?, String?) -> Unit)
 fun MetaMovieApp() {
     var films by remember { mutableStateOf<List<Film>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var pageHours by remember { mutableIntStateOf(8760) }
+    var hasMore by remember { mutableStateOf(true) }
+    var olderError by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
     var error by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf("همه") }
     var query by remember { mutableStateOf("") }
@@ -205,12 +210,26 @@ fun MetaMovieApp() {
     fun load() {
         loading = true
         error = null
-        fetchCatalog { data, message ->
-            if (data != null) {
-                films = data
-                error = null
-            } else error = message
+        pageHours = 8760
+        hasMore = true
+        olderError = null
+        fetchCatalog(pageHours) { data, message ->
+            if (data != null) { films = data.distinctBy { it.id }; error = null } else error = message
             loading = false
+        }
+    }
+    fun loadOlder() {
+        if (loading || loadingMore || !hasMore || tab != 0 || query.isNotBlank() || selected != "همه") return
+        loadingMore = true
+        olderError = null
+        val nextHours = pageHours + 8760
+        fetchCatalog(nextHours) { data, message ->
+            if (data != null) {
+                val known = films.mapTo(mutableSetOf()) { it.id }
+                val older = data.filter { known.add(it.id) }
+                if (older.isEmpty()) hasMore = false else { films = films + older; pageHours = nextHours }
+            } else olderError = message ?: "دریافت عناوین قدیمی‌تر ناموفق بود"
+            loadingMore = false
         }
     }
     LaunchedEffect(Unit) { load() }
@@ -228,6 +247,9 @@ fun MetaMovieApp() {
         val tabMatch = tab != 2 || favorites.contains(film.id)
         kindMatch && textMatch && tabMatch
     }
+
+    val lastVisibleIndex by remember { androidx.compose.runtime.derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 } }
+    LaunchedEffect(lastVisibleIndex, filtered.size, loadingMore, loading, tab, query, selected, hasMore) { if (filtered.isNotEmpty() && lastVisibleIndex >= filtered.size - 5) loadOlder() }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Purple, onBackground = Color.White, onSurface = Color.White)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -285,9 +307,12 @@ fun MetaMovieApp() {
                                 Button(onClick = { load() }, colors = ButtonDefaults.buttonColors(containerColor = Purple)) { Text("تلاش دوباره") }
                             }
                         }
-                        else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        else -> LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(filtered, key = { it.id }) { film -> FilmRow(film, favorites.contains(film.id)) { chosen = film } }
                             if (filtered.isEmpty()) item { Text("موردی پیدا نشد", color = Muted, modifier = Modifier.padding(24.dp)) }
+                            if (loadingMore) item { Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Purple); Spacer(Modifier.width(10.dp)); Text("در حال بارگذاری عناوین قدیمی‌تر...", color = Muted) } }
+                            if (olderError != null) item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("تلاش دوباره برای عناوین قدیمی‌تر", color = Purple) } }
+                            if (!hasMore && films.isNotEmpty()) item { Text("پایان آرشیو قابل دریافت", color = Muted, modifier = Modifier.fillMaxWidth().padding(18.dp)) }
                         }
                     }
                     NavigationBar(containerColor = Panel) {

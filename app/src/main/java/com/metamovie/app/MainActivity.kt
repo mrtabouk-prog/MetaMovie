@@ -232,27 +232,25 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
     thread {
         var connection: HttpURLConnection? = null
         try {
+            // The documented Postman collection/video uses the case-sensitive GetLink route.
             val contentType = if (film.kind == "فیلم") "movie" else "episode"
+            val mobile = ""
             val params = listOf(
+                "token" to "",
                 "id" to film.id,
                 "type" to contentType,
-                "ref" to API_REF,
-                "traffic" to "1",
-                "token" to ""
+                "mobile" to mobile
             ).joinToString("&") { (k, v) ->
                 java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")
             }
-            val endpoint = "https://seeko.film/api/v1/ghost/get/getaffiliateLinks?$params"
+            val endpoint = "https://seeko.film/api/v1/ghost/GetLink?$params"
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
+                requestMethod = "GET"
                 connectTimeout = 20000
                 readTimeout = 35000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 setRequestProperty("User-Agent", "MetaMovie-Android/1.2")
             }
-            connection.outputStream.use { it.write(ByteArray(0)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -281,7 +279,7 @@ private fun fetchAffiliateLinks(film: Film, onResult: (MediaLinks?, String?) -> 
                     u.contains(".m3u8", true) || u.contains(".mpd", true)
             }?.second ?: download ?: urls.firstOrNull()?.second
             if (playback == null && download == null) {
-                val message = json.optString("message").ifBlank { "آپرا برای این عنوان لینک رایگان برنگرداند." }
+                val message = json.optString("message").ifBlank { "آپرا لینک پخش یا دانلودی برای این عنوان برنگرداند." }
                 throw IllegalStateException(message)
             }
             mainHandler.post { onResult(MediaLinks(playback, download), null) }

@@ -56,7 +56,7 @@ private val mainHandler = Handler(Looper.getMainLooper())
 private var cdnPosterBase = ""
 private var cdnBackdropBase = ""
 private const val API_REF = "6491064"
-private fun catalogUrl(hours: Int) = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=" + hours
+private fun catalogUrl() = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour="
 
 data class Film(
     val id: String,
@@ -166,12 +166,12 @@ private fun requestCatalog(url: String, onResult: (List<Film>?, String?) -> Unit
 }
 
 private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
-    requestCatalog(catalogUrl(hours), onResult)
+    requestCatalog(catalogUrl(), onResult)
 
 private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
     requestCatalog(newTitlesUrl(hours.coerceIn(24, 8760)), onResult)
 
-private data class CatalogCache(val films: List<Film>, val lastSync: Long, val pageHours: Int)
+private data class CatalogCache(val films: List<Film>, val lastSync: Long, val pageHours: Int, val catalogVersion: Int)
 
 private fun cleanSeriesTitle(value: String): String {
     return value
@@ -182,19 +182,32 @@ private fun cleanSeriesTitle(value: String): String {
         .ifBlank { value }
 }
 
-private fun displayCatalog(all: List<Film>): List<Film> {
-    val movies = all.filter { it.kind == "فیلم" }
-    val series = all.filter { it.kind == "قسمت سریال" && it.seriesId.isNotBlank() }
-        .groupBy { it.seriesId }.values.mapNotNull { eps ->
-            eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE }))
-                ?.copy(kind = "سریال", title = cleanSeriesTitle(eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE }))?.title.orEmpty()), originalTitle = cleanSeriesTitle(eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE }))?.originalTitle.orEmpty()))
-        }
-    val ungrouped = all.filter { it.kind == "قسمت سریال" && it.seriesId.isBlank() }
-    return (movies + series + ungrouped).distinctBy {
-        if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}"
+private fun normalizedSeriesName(film: Film): String {
+    val source = film.originalTitle.takeIf { it.isNotBlank() } ?: film.title
+    return cleanSeriesTitle(source).lowercase()
+        .replace(Regex("[\\[\\]{}()،,:;.!?_|]+"), " ")
+        .replace(Regex("\\s+"), " ").trim()
+}
+
+private fun seriesGroupKey(film: Film): String {
+    val ownerKey = film.owner.ifBlank { "unknown-owner" }
+    return if (film.seriesId.isNotBlank()) "id:$ownerKey:${film.seriesId}"
+    else {
+        val name = normalizedSeriesName(film)
+        if (name.isBlank()) "episode:$ownerKey:${film.id}"
+        else "name:$ownerKey:$name:${film.year}"
     }
 }
 
+private fun displayCatalog(all: List<Film>): List<Film> {
+    val movies = all.filter { it.kind == "فیلم" }
+    val episodes = all.filter { it.kind == "قسمت سریال" }
+    val series = episodes.groupBy { seriesGroupKey(it) }.values.mapNotNull { eps ->
+        val first = eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE })) ?: return@mapNotNull null
+        first.copy(kind = "سریال", seriesId = seriesGroupKey(first), title = cleanSeriesTitle(first.title), originalTitle = cleanSeriesTitle(first.originalTitle))
+    }
+    return (movies + series).distinctBy { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }
+}
 private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long, pageHours: Int = 24) {
     try {
         val rows = JSONArray()
@@ -207,7 +220,7 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
                 .put("dubbed",f.dubbed).put("subtitle",f.subtitle))
         }
         val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
-            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",2)
         context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
             it.write(cache.toString().toByteArray(Charsets.UTF_8))
         }
@@ -231,7 +244,7 @@ private fun readCatalogCache(context: android.content.Context): CatalogCache? {
                 x.optString("owner"),x.optString("uperaId"),x.optString("seriesId"),x.optString("season"),
                 x.optString("episode"),x.optBoolean("dubbed"),x.optBoolean("subtitle"))
         }
-        CatalogCache(films,root.optLong("lastSync",0L),root.optInt("pageHours",8760))
+        CatalogCache(films,root.optLong("lastSync",0L),root.optInt("pageHours",8760),root.optInt("catalogVersion",0))
     } catch (_: Exception) { null }
 }
 
@@ -329,7 +342,7 @@ fun MetaMovieApp() {
     var syncing by remember { mutableStateOf(initialCache != null) }
     var loadingMore by remember { mutableStateOf(false) }
     var pageHours by remember { mutableIntStateOf(if (initialCache != null && initialCache.films.size <= 2 && initialCache.pageHours >= 8760) 24 else (initialCache?.pageHours ?: 24)) }
-    var hasMore by remember { mutableStateOf(true) }
+    var hasMore by remember { mutableStateOf(false) }
     var olderError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     var error by remember { mutableStateOf<String?>(null) }
@@ -357,25 +370,28 @@ fun MetaMovieApp() {
         hasMore = true
         olderError = null
         val now = System.currentTimeMillis()
-        if (films.isEmpty()) {
-            loading = true
-            pageHours = 24
-            fetchCatalog(24) { data, message ->
-                if (data != null) {
-                    films = data.distinctBy { "${it.owner}:${it.id}" }
+        if (films.isEmpty() || (initialCache?.catalogVersion ?: 0) < 2) {
+            // One-time migration: Get ALL Titles is unpaginated; fetch the full available catalog.
+            loading = films.isEmpty()
+            syncing = films.isNotEmpty()
+            fetchCatalog(8760) { allData, message ->
+                if (allData != null) {
+                    val merged = LinkedHashMap<String, Film>()
+                    films.forEach { merged["${it.owner}:${it.id}"] = it }
+                    allData.forEach { merged["${it.owner}:${it.id}"] = it }
+                    films = merged.values.toList()
                     lastSync = now
-                    pageHours = 24
+                    pageHours = 8760
                     saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
-                } else error = message
+                } else if (films.isEmpty()) error = message
                 loading = false
+                syncing = false
             }
         } else {
-            // Show cached titles immediately; only request titles added since last visit.
             loading = false
             syncing = true
-            val hoursSinceSync = if (lastSync <= 0L) 24 else
-                (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, 8760)
+            val hoursSinceSync = if (lastSync <= 0L) 24 else (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, 8760)
             fetchNewTitles(hoursSinceSync) { newData, newMessage ->
                 if (newData != null) {
                     val merged = LinkedHashMap<String, Film>()
@@ -390,27 +406,7 @@ fun MetaMovieApp() {
             }
         }
     }
-    fun loadOlder() {
-        if (loading || loadingMore || !hasMore || tab != 0 || query.isNotBlank() || selected != "همه") return
-        val nextHours = (pageHours + 24).coerceAtMost(8760)
-        if (nextHours <= pageHours) { hasMore = false; return }
-        loadingMore = true
-        olderError = null
-        fetchCatalog(nextHours) { data, message ->
-            if (data != null) {
-                val known = films.mapTo(mutableSetOf()) { "${it.owner}:${it.id}" }
-                val older = data.filter { known.add("${it.owner}:${it.id}") }
-                pageHours = nextHours
-                if (older.isNotEmpty()) {
-                    films = films + older
-                    saveCatalogCache(context, films, lastSync, pageHours)
-                }
-                // Stop only at the API's supported look-back boundary.
-                if (nextHours >= 8760) hasMore = false
-            } else olderError = message ?: "دریافت عناوین قدیمی‌تر ناموفق بود"
-            loadingMore = false
-        }
-    }
+    fun loadOlder() { hasMore = false }
     LaunchedEffect(Unit) { load() }
 
     val categories = listOf("همه", "فیلم", "سریال", "اکشن", "درام", "کمدی", "معمایی", "علمی‌تخیلی")
@@ -437,7 +433,7 @@ fun MetaMovieApp() {
                 if (playingUrl != null) {
                     InternalPlayer(url = playingUrl!!, onBack = { playingUrl = null })
                 } else if (chosen != null) {
-                    DetailScreen(chosen!!, if (chosen!!.kind == "سریال") films.filter { it.seriesId == chosen!!.seriesId && it.kind == "قسمت سریال" }.sortedWith(compareBy<Film>({ it.season.toIntOrNull() ?: 0 }, { it.episode.toIntOrNull() ?: 0 })) else emptyList(), favorites.contains(chosen!!.id),
+                    DetailScreen(chosen!!, if (chosen!!.kind == "سریال") films.filter { it.kind == "قسمت سریال" && seriesGroupKey(it) == chosen!!.seriesId }.distinctBy { "${it.owner}:${it.id}" }.sortedWith(compareBy<Film>({ it.season.toIntOrNull() ?: 0 }, { it.episode.toIntOrNull() ?: 0 })) else emptyList(), favorites.contains(chosen!!.id),
                         onFavorite = { toggleFavorite(chosen!!.id) },
                         onBack = { chosen = null; mediaLinks = null; playError = null; downloadMessage = null },
                         playLoading = playLoading, playError = playError,

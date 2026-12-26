@@ -258,7 +258,7 @@ private data class ManagedDownload(val id: Long, val title: String, val status: 
 
 private fun formatBytes(bytes: Long?): String {
     if (bytes == null || bytes <= 0L) return "حجم نامشخص"
-    val megabytes = kotlin.math.round(bytes.toDouble() / (1024.0 * 1024.0)).toLong()
+    val megabytes = kotlin.math.round(bytes.toDouble() / 1000000.0).toLong()
     return "$megabytes مگابایت"
 }
 private fun parseApiSize(value: String): Long? {
@@ -269,9 +269,9 @@ private fun parseApiSize(value: String): Long? {
     val amount = match.groupValues[1].toDoubleOrNull() ?: return null
     val unit = match.groupValues[2].uppercase()
     val multiplier = when (unit) {
-        "GB","GIB" -> 1024.0 * 1024.0 * 1024.0
-        "MB","MIB" -> 1024.0 * 1024.0
-        "KB","KIB" -> 1024.0
+        "GB","GIB" -> 1000.0 * 1000.0 * 1000.0
+        "MB","MIB" -> 1000.0 * 1000.0
+        "KB","KIB" -> 1000.0
         else -> 1.0
     }
     return (amount * multiplier).toLong().takeIf { it > 0L }

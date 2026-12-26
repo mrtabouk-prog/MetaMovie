@@ -89,16 +89,20 @@ private fun imageUrl(file: String, backdrop: Boolean = false): String {
     if (file.startsWith("http")) return file
     if (file.isBlank()) return ""
     val base = if (backdrop) cdnBackdropBase else cdnPosterBase
-    return if (base.isBlank()) "" else base + file.trimStart('/')
+    return if (base.isBlank()) "" else base.trimEnd('/') + "/" + file.trimStart('/')
 }
 
 private fun newTitlesUrl(hours: Int) = "https://seeko.film/api/v1/get/getNewTitles?sort_by=updated_at&age=&lang=&country=&f_type=&traffic=1&limitbyhour=" + hours + "&imdb="
 
 private fun parseCatalog(root: JSONObject): List<Film> {
     val data = root.optJSONObject("data") ?: JSONObject()
-    val cdnValue = data.optJSONObject("cdn") ?: root.optJSONObject("cdn")
-    cdnPosterBase = cdnValue?.optString("poster")?.takeIf { it.isNotBlank() && it != "null" } ?: cdnPosterBase
-    cdnBackdropBase = cdnValue?.optString("backdrop")?.takeIf { it.isNotBlank() && it != "null" } ?: cdnPosterBase
+    val cdnRaw = data.opt("cdn") ?: root.opt("cdn")
+    val cdnValue = cdnRaw as? JSONObject
+    val cdnString = cdnRaw as? String
+    cdnPosterBase = cdnValue?.optString("poster")?.takeIf { it.isNotBlank() && it != "null" }
+        ?: cdnString?.takeIf { it.isNotBlank() } ?: cdnPosterBase
+    cdnBackdropBase = cdnValue?.optString("backdrop")?.takeIf { it.isNotBlank() && it != "null" }
+        ?: cdnPosterBase
     if (root.optString("status") != "success") throw IllegalStateException(root.optString("message", "پاسخ نامعتبر از آپرا"))
     val rows = data.optJSONObject("all_titles")?.optJSONArray("data")
         ?: data.optJSONObject("new_titles")?.optJSONArray("data")
@@ -166,9 +170,9 @@ private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
 private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
     requestCatalog(newTitlesUrl(hours.coerceIn(24, 8760)), onResult)
 
-private data class CatalogCache(val films: List<Film>, val lastSync: Long)
+private data class CatalogCache(val films: List<Film>, val lastSync: Long, val pageHours: Int)
 
-private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long) {
+private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long, pageHours: Int = 8760) {
     try {
         val rows = JSONArray()
         films.forEach { f ->
@@ -180,7 +184,7 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
                 .put("dubbed",f.dubbed).put("subtitle",f.subtitle))
         }
         val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
-            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours)
         context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
             it.write(cache.toString().toByteArray(Charsets.UTF_8))
         }
@@ -204,7 +208,7 @@ private fun readCatalogCache(context: android.content.Context): CatalogCache? {
                 x.optString("owner"),x.optString("uperaId"),x.optString("seriesId"),x.optString("season"),
                 x.optString("episode"),x.optBoolean("dubbed"),x.optBoolean("subtitle"))
         }
-        CatalogCache(films,root.optLong("lastSync",0L))
+        CatalogCache(films,root.optLong("lastSync",0L),root.optInt("pageHours",8760))
     } catch (_: Exception) { null }
 }
 
@@ -251,7 +255,7 @@ fun MetaMovieApp() {
     var lastSync by remember { mutableLongStateOf(initialCache?.lastSync ?: 0L) }
     var loading by remember { mutableStateOf(initialCache == null) }
     var loadingMore by remember { mutableStateOf(false) }
-    var pageHours by remember { mutableIntStateOf(8760) }
+    var pageHours by remember { mutableIntStateOf(initialCache?.pageHours ?: 8760) }
     var hasMore by remember { mutableStateOf(true) }
     var olderError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -284,7 +288,7 @@ fun MetaMovieApp() {
                 if (data != null) {
                     films = data.distinctBy { "${it.owner}:${it.id}" }
                     lastSync = now
-                    saveCatalogCache(context, films, lastSync)
+                    saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
                 } else error = message
                 loading = false
@@ -319,7 +323,7 @@ fun MetaMovieApp() {
                 if (older.isEmpty()) hasMore = false else {
                     films = films + older
                     pageHours = nextHours
-                    saveCatalogCache(context, films, lastSync)
+                    saveCatalogCache(context, films, lastSync, pageHours)
                 }
             } else olderError = message ?: "دریافت عناوین قدیمی‌تر ناموفق بود"
             loadingMore = false

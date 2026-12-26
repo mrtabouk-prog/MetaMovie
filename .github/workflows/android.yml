@@ -22,6 +22,8 @@ jobs:
             "getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=24",
             "getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=168",
             "getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=720",
+            "getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=2160",
+            "getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=8760",
           ]
           for path in paths:
             req=urllib.request.Request(base+path,headers={"Accept":"application/json","User-Agent":"Mozilla/5.0 MetaMovie/1.1","Accept-Encoding":"identity"})
@@ -31,7 +33,8 @@ jobs:
                 j=json.loads(body.decode("utf-8-sig"))
                 d=j.get("data",{})
                 rows=d.get("all_titles",{}).get("data",[]) if isinstance(d,dict) else []
-                print("LIGHT",path,"HTTP",r.status,"BYTES",len(body),"STATUS",j.get("status"),"COUNT",len(rows) if isinstance(rows,list) else "unknown","DATA_KEYS",list(d.keys())[:8] if isinstance(d,dict) else type(d).__name__)
+                new=d.get("new_titles",[]) if isinstance(d,dict) else []
+                print("LIGHT",path,"HTTP",r.status,"BYTES",len(body),"STATUS",j.get("status"),"COUNT",len(rows) if isinstance(rows,list) else "unknown","NEW_TYPE",type(new).__name__,"NEW_COUNT",len(new) if isinstance(new,list) else (len(new.get("data",[])) if isinstance(new,dict) and isinstance(new.get("data"),list) else "unknown"),"DATA_KEYS",list(d.keys())[:8] if isinstance(d,dict) else type(d).__name__)
             except Exception as e:
               print("LIGHT",path,"ERROR",type(e).__name__,str(e))
           PY

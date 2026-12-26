@@ -424,7 +424,7 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
                 val source = normalizeDigits("$path $url").lowercase()
                 val match = Regex("(?<![0-9])(1080|720|480)\\s*p?(?![0-9])").find(source) ?: return@mapNotNull null
                 val quality = match.groupValues[1] + "P"
-                DownloadOption("$quality  •  در حال بررسی حجم...", url, quality, null)
+                DownloadOption(quality, url, quality, null)
             }.distinctBy { it.quality }.sortedByDescending {
                 when (it.quality) { "1080P" -> 3; "720P" -> 2; "480P" -> 1; else -> 0 }
             }
@@ -710,7 +710,10 @@ fun MetaMovieApp() {
                             if (links?.downloadOptions?.isNotEmpty() == true) {
                                 downloadChoiceTitle = "قسمت ${ep.episode} - ${ep.title}"
                                 downloadOptions = links.downloadOptions
-                            } else { downloadMessage = message ?: "لینک دانلود این قسمت موجود نیست." }
+                            } else if (links?.downloadUrl != null) {
+                                try { downloadMovieFile(context, links.downloadUrl, "قسمت ${ep.episode} - ${ep.title}"); downloadMessage = "دانلود مستقیم قسمت آغاز شد." }
+                                catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }
+                            } else { downloadMessage = message ?: "آپرا برای این قسمت لینک دانلودی برنگرداند." }
                         } },
                         onDownloadAllEpisodes = { episodesForDownload ->
                             episodesForDownload.forEach { ep -> fetchAffiliateLinks(context, ep) { links, message ->
@@ -739,8 +742,23 @@ fun MetaMovieApp() {
                         onDownload = {
                             val cached = mediaLinks
                             if (cached?.downloadOptions?.isNotEmpty() == true) {
-                                downloadChoiceTitle = chosen!!.title
+                                val selectedFilm = chosen!!
+                                downloadChoiceTitle = selectedFilm.title
                                 downloadOptions = cached.downloadOptions
+                                thread {
+                                    val sized = cached.downloadOptions.map { option ->
+                                        val size = inspectRemoteSize(option.url)
+                                        option.copy(label = "${option.quality}  •  ${formatBytes(size)}", sizeBytes = size)
+                                    }
+                                    val updated = cached.copy(downloadOptions = sized, downloadUrl = sized.firstOrNull()?.url ?: cached.downloadUrl)
+                                    saveMediaLinkCache(context, selectedFilm, updated)
+                                    mainHandler.post {
+                                        if (chosen?.id == selectedFilm.id) {
+                                            mediaLinks = updated
+                                            downloadOptions = sized
+                                        }
+                                    }
+                                }
                             } else if (cached?.downloadUrl != null) {
                                 try { downloadMovieFile(context, cached.downloadUrl, chosen!!.title); downloadMessage = "لینک دانلود مستقیم دریافت شد و دانلود آغاز شد." }
                                 catch (e: Exception) { downloadMessage = e.message ?: "شروع دانلود ناموفق بود." }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,7 +54,7 @@ private val Muted = Color(0xFFAAA5B8)
 private val mainHandler = Handler(Looper.getMainLooper())
 private var cdnBase = ""
 private const val API_REF = "6491064"
-private const val CATALOG_URL = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=8760"
+private fun catalogUrl(hours: Int) = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=" + hours
 
 data class Film(
     val id: String,
@@ -85,11 +86,11 @@ class MainActivity : ComponentActivity() {
 
 private fun imageUrl(file: String): String = when { file.startsWith("http") -> file; file.isBlank() || cdnBase.isBlank() -> ""; else -> cdnBase.trimEnd('/') + "/" + file.trimStart('/') }
 
-private fun fetchCatalog(onResult: (List<Film>?, String?) -> Unit) {
+private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) {
     thread {
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(CATALOG_URL).openConnection() as HttpURLConnection).apply {
+            connection = (URL(catalogUrl(hours)).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15000
                 readTimeout = 60000

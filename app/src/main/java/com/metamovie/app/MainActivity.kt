@@ -261,6 +261,21 @@ private fun formatBytes(bytes: Long?): String {
     val megabytes = kotlin.math.round(bytes.toDouble() / (1024.0 * 1024.0)).toLong()
     return "$megabytes مگابایت"
 }
+private fun parseApiSize(value: String): Long? {
+    val normalized = value.replace(',', '.')
+        .replace('۰','0').replace('۱','1').replace('۲','2').replace('۳','3').replace('۴','4')
+        .replace('۵','5').replace('۶','6').replace('۷','7').replace('۸','8').replace('۹','9')
+    val match = Regex("(?i)([0-9]+(?:\\.[0-9]+)?)\\s*(GB|GIB|MB|MIB|KB|KIB|B)").find(normalized) ?: return null
+    val amount = match.groupValues[1].toDoubleOrNull() ?: return null
+    val unit = match.groupValues[2].uppercase()
+    val multiplier = when (unit) {
+        "GB","GIB" -> 1024.0 * 1024.0 * 1024.0
+        "MB","MIB" -> 1024.0 * 1024.0
+        "KB","KIB" -> 1024.0
+        else -> 1.0
+    }
+    return (amount * multiplier).toLong().takeIf { it > 0L }
+}
 
 private fun inspectRemoteSize(url: String): Long? {
     var c: HttpURLConnection? = null
@@ -400,6 +415,20 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
                 }
             }
             scan(json)
+            val sizeByUrl = HashMap<String, Long>()
+            fun collectApiSizes(value: Any?) {
+                when (value) {
+                    is JSONObject -> {
+                        val link = value.optString("link")
+                        val size = parseApiSize(value.optString("size"))
+                        if (link.startsWith("http") && size != null) sizeByUrl[link] = size
+                        val keys = value.keys()
+                        while (keys.hasNext()) collectApiSizes(value.opt(keys.next()))
+                    }
+                    is JSONArray -> for (i in 0 until value.length()) collectApiSizes(value.opt(i))
+                }
+            }
+            collectApiSizes(json)
             // Affiliate responses can use signed URLs without a visible file extension.
             // Keep URLs whose JSON field names indicate a media/download resource as well.
             fun normalizeDigits(value: String) = value
@@ -424,7 +453,7 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
                 val source = normalizeDigits("$path $url").lowercase()
                 val match = Regex("(?<![0-9])(1080|720|480)\\s*p?(?![0-9])").find(source) ?: return@mapNotNull null
                 val quality = match.groupValues[1] + "P"
-                DownloadOption(quality, url, quality, null)
+                DownloadOption("$quality  •  ${formatBytes(sizeByUrl[url])}", url, quality, sizeByUrl[url])
             }.distinctBy { it.quality }.sortedByDescending {
                 when (it.quality) { "1080P" -> 3; "720P" -> 2; "480P" -> 1; else -> 0 }
             }
@@ -445,7 +474,7 @@ private fun fetchAffiliateLinks(context: android.content.Context, film: Film, on
                     val sized = java.util.Collections.synchronizedList(mutableListOf<DownloadOption>())
                     val workers = options.map { option ->
                         thread {
-                            val size = inspectRemoteSize(option.url)
+                            val size = option.sizeBytes ?: inspectRemoteSize(option.url)
                             sized.add(option.copy(label = "${option.quality}  •  ${formatBytes(size)}", sizeBytes = size))
                         }
                     }

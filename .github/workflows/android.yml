@@ -20,10 +20,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Inspect Upera catalogue endpoint
-        continue-on-error: true
-        run: |
-          curl -sS -L --max-time 25 -H 'Accept: application/json' -w '\nHTTP_STATUS=%{http_code}\nCONTENT_TYPE=%{content_type}\n' 'https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=' | head -c 12000
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Upload APK

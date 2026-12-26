@@ -308,7 +308,7 @@ fun MetaMovieApp() {
                     lastSync = now
                     saveCatalogCache(context, films, lastSync, pageHours)
                     error = null
-                } else if (films.isEmpty()) error = message
+                } else error = message
                 loading = false
                 syncing = false
             }
@@ -385,6 +385,7 @@ fun MetaMovieApp() {
                             Text(
                                 when {
                                     films.isEmpty() -> "در حال دریافت آرشیو آپرا..."
+                                    error != null && films.isNotEmpty() -> "${films.size} عنوان آفلاین • اتصال برقرار نیست"
                                     loading -> "${films.size} عنوان ذخیره‌شده • بررسی عناوین جدید..."
                                     syncing -> "${films.size} عنوان ذخیره‌شده • بررسی عناوین جدید..."
                                     else -> "${films.size} عنوان ذخیره‌شده روی دستگاه"

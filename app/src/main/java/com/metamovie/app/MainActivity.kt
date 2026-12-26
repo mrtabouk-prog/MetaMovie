@@ -430,6 +430,11 @@ fun MetaMovieApp() {
                         onBack = { chosen = null; mediaLinks = null; playError = null; downloadMessage = null },
                         playLoading = playLoading, playError = playError,
                         downloadLoading = downloadLoading, downloadMessage = downloadMessage,
+                        onEpisodeDownload = { ep -> fetchAffiliateLinks(ep) { links, message ->
+                            if (links?.downloadUrl != null) {
+                                try { downloadMovieFile(context, links.downloadUrl, ep.title) } catch (_: Exception) { }
+                            } else { downloadMessage = message ?: "لینک دانلود این قسمت موجود نیست." }
+                        } },
                         canDownload = mediaLinks?.downloadUrl != null,
                         onPlay = {
                             playLoading = true; playError = null
@@ -543,7 +548,7 @@ private fun FilmRow(film: Film, favorite: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, onFavorite: () -> Unit, onBack: () -> Unit, playLoading: Boolean, playError: String?, downloadLoading: Boolean, downloadMessage: String?, onEpisodeDownload: (Film) -> Unit, canDownload: Boolean, onPlay: () -> Unit, onDownload: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹  بازگشت", color = Purple, modifier = Modifier.weight(1f).clickable { onBack() }.padding(vertical = 10.dp))
@@ -579,21 +584,23 @@ private fun DetailScreen(film: Film, episodes: List<Film>, favorite: Boolean, on
                         Text("فصل ${ep.season} • قسمت ${ep.episode}", color = Purple, fontWeight = FontWeight.Bold)
                         Text(ep.title, color = Color.White, maxLines = 1)
                     }
-                    Text("دانلود از صفحه هر قسمت", color = Muted, fontSize = 10.sp)
+                    Text("دانلود", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onEpisodeDownload(ep) }.padding(8.dp))
                 }
             }
         }
         Spacer(Modifier.height(18.dp))
-        Button(onClick = onPlay, enabled = !playLoading, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
-            if (playLoading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White) else Icon(Icons.Default.PlayArrow, null)
-            Spacer(Modifier.width(8.dp)); Text("پخش آنلاین")
+        if (film.kind != "سریال") {
+            Button(onClick = onPlay, enabled = !playLoading, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
+                if (playLoading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White) else Icon(Icons.Default.PlayArrow, null)
+                Spacer(Modifier.width(8.dp)); Text("پخش آنلاین")
+            }
+            if (playError != null) Text(playError, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 8.dp))
+            OutlinedButton(onClick = onDownload, enabled = !downloadLoading, modifier = Modifier.fillMaxWidth()) {
+                if (downloadLoading) CircularProgressIndicator(Modifier.size(18.dp), color = Purple)
+                else Text("دانلود مستقیم برای تماشای آفلاین")
+            }
+            if (downloadMessage != null) Text(downloadMessage, color = if (downloadMessage.startsWith("دانلود شروع")) Color(0xFF80CBC4) else Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         }
-        if (playError != null) Text(playError, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 8.dp))
-        OutlinedButton(onClick = onDownload, enabled = !downloadLoading, modifier = Modifier.fillMaxWidth()) {
-            if (downloadLoading) CircularProgressIndicator(Modifier.size(18.dp), color = Purple)
-            else Text("دانلود مستقیم برای تماشای آفلاین")
-        }
-        if (downloadMessage != null) Text(downloadMessage, color = if (downloadMessage.startsWith("دانلود شروع")) Color(0xFF80CBC4) else Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Text("شناسه محتوا: ${film.uperaId}", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 10.dp))
     }
 }

@@ -66,6 +66,35 @@ jobs:
           except Exception as e:
               print("DIAGNOSTIC_FAILED=",repr(e))
           PY
+      - name: Probe documented paginated Upera catalog methods
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.parse, json
+          base="https://seeko.film/api/v1/get/"
+          candidates=["getMovies","getSeries","getAllMovies","getAllSeries","getSeriesEpisodes"]
+          variants=[
+            {"page":1,"traffic":1},
+            {"page":1,"per_page":20,"traffic":1},
+            {"page":1,"limit":20,"traffic":1},
+            {"sort_by":"created_at","age":"","lang":"","country":"","f_type":"","traffic":1,"imdb":"","page":1},
+          ]
+          for endpoint in candidates:
+            for params in variants:
+              url=base+endpoint+"?"+urllib.parse.urlencode(params)
+              req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"MetaMovie-Endpoint-Probe/1.0"})
+              try:
+                with urllib.request.urlopen(req,timeout=20) as res:
+                  body=res.read(250000).decode("utf-8","replace")
+                  try:
+                    obj=json.loads(body)
+                    data=obj.get("data") if isinstance(obj,dict) else obj
+                    print("PROBE",endpoint,params,"HTTP",res.status,"status",obj.get("status") if isinstance(obj,dict) else type(obj).__name__,"keys",list(data.keys())[:12] if isinstance(data,dict) else "array","sample_count",len(data) if isinstance(data,list) else None)
+                  except Exception:
+                    print("PROBE",endpoint,params,"HTTP",res.status,"BODY",body[:180])
+              except Exception as e:
+                print("PROBE",endpoint,params,"ERROR",str(e)[:180])
+          PY
       - name: Build debug and release APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
       - name: Upload debug APK

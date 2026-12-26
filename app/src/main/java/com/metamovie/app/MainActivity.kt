@@ -245,8 +245,11 @@ private fun fetchAffiliateLink(film: Film, onResult: (String?, String?) -> Unit)
 
 @Composable
 fun MetaMovieApp() {
-    var films by remember { mutableStateOf<List<Film>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val initialCache = remember(context) { readCatalogCache(context) }
+    var films by remember { mutableStateOf(initialCache?.films ?: emptyList()) }
+    var lastSync by remember { mutableLongStateOf(initialCache?.lastSync ?: 0L) }
+    var loading by remember { mutableStateOf(initialCache == null) }
     var loadingMore by remember { mutableStateOf(false) }
     var pageHours by remember { mutableIntStateOf(8760) }
     var hasMore by remember { mutableStateOf(true) }
@@ -260,7 +263,6 @@ fun MetaMovieApp() {
     var playLoading by remember { mutableStateOf(false) }
     var playError by remember { mutableStateOf<String?>(null) }
     var playingUrl by remember { mutableStateOf<String?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = remember { context.getSharedPreferences("metamovie_settings", android.content.Context.MODE_PRIVATE) }
     val favorites = remember { mutableStateListOf<String>().apply {
         addAll(preferences.getStringSet("favorites", emptySet()) ?: emptySet())
@@ -271,14 +273,38 @@ fun MetaMovieApp() {
     }
 
     fun load() {
-        loading = true
         error = null
-        pageHours = 8760
         hasMore = true
         olderError = null
-        fetchCatalog(pageHours) { data, message ->
-            if (data != null) { films = data.distinctBy { it.id }; error = null } else error = message
+        val now = System.currentTimeMillis()
+        if (films.isEmpty()) {
+            loading = true
+            pageHours = 8760
+            fetchCatalog(pageHours) { data, message ->
+                if (data != null) {
+                    films = data.distinctBy { "${it.owner}:${it.id}" }
+                    lastSync = now
+                    saveCatalogCache(context, films, lastSync)
+                    error = null
+                } else error = message
+                loading = false
+            }
+        } else {
             loading = false
+            val hoursSinceSync = if (lastSync <= 0L) 24 else
+                (((now - lastSync).coerceAtLeast(0L) / 3600000L) + 2L).toInt().coerceIn(24, 8760)
+            fetchNewTitles(hoursSinceSync) { data, message ->
+                if (data != null) {
+                    val merged = LinkedHashMap<String, Film>()
+                    films.forEach { merged["${it.owner}:${it.id}"] = it }
+                    data.forEach { merged["${it.owner}:${it.id}"] = it }
+                    films = merged.values.toList()
+                    lastSync = now
+                    saveCatalogCache(context, films, lastSync)
+                    error = null
+                } else if (films.isEmpty()) error = message
+                loading = false
+            }
         }
     }
     fun loadOlder() {
@@ -290,7 +316,11 @@ fun MetaMovieApp() {
             if (data != null) {
                 val known = films.mapTo(mutableSetOf()) { it.id }
                 val older = data.filter { known.add(it.id) }
-                if (older.isEmpty()) hasMore = false else { films = films + older; pageHours = nextHours }
+                if (older.isEmpty()) hasMore = false else {
+                    films = films + older
+                    pageHours = nextHours
+                    saveCatalogCache(context, films, lastSync)
+                }
             } else olderError = message ?: "دریافت عناوین قدیمی‌تر ناموفق بود"
             loadingMore = false
         }

@@ -11,31 +11,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Discover Upera affiliate endpoint
-        run: |
-          python3 - <<'PY'
-          import json,urllib.request,urllib.parse,urllib.error,re
-          base="https://seeko.film/api/v1/"
-          req=urllib.request.Request(base+"get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=8760",headers={"Accept":"application/json","User-Agent":"Mozilla/5.0"})
-          j=json.loads(urllib.request.urlopen(req,timeout=40).read().decode("utf-8-sig"))
-          item=j.get("data",{}).get("all_titles",{}).get("data",[{}])[0]
-          params={"ref":"6491064","id":item.get("id",""),"owner":item.get("owner",""),"type":item.get("type","movie"),"mobile":"09124572536"}
-          paths=["ghost/GetAffiliateLink","ghost/GetAffiliateLinks","ghost/GetLinkAffiliate","ghost/GetFreeLink","ghost/GetTrafficLink","ghost/GetAffiliate","get/GetAffiliateLink","get/GetAffiliateLinks","get/GetLinkAffiliate","GetAffiliateLinks","GetAffiliateLink","GetLink"]
-          for path in paths:
-            for method in ["GET","POST"]:
-              url=base+path+("?"+urllib.parse.urlencode(params) if method=="GET" else "")
-              data=urllib.parse.urlencode(params).encode() if method=="POST" else None
-              q=urllib.request.Request(url,data=data,method=method,headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"Mozilla/5.0"})
-              try:
-                with urllib.request.urlopen(q,timeout=12) as r: body=r.read(800).decode("utf-8","replace"); print("ROUTE",method,path,r.status,body[:400])
-              except urllib.error.HTTPError as e:
-                if e.code != 404: print("ROUTE",method,path,e.code,e.read(800).decode("utf-8","replace")[:400])
-              except Exception as e: print("ROUTE",method,path,"ERR",str(e)[:150])
-          html=urllib.request.urlopen(urllib.request.Request("https://documenter.getpostman.com/view/11705060/TVeiEBTs",headers={"User-Agent":"Mozilla/5.0"}),timeout=30).read().decode("utf-8","ignore")
-          print("DOC_SCRIPTS",re.findall(r'<script[^>]+src=["\']([^"\']+)',html)[:30])
-          print("DOC_DATA_HINTS",re.findall(r'https?[^" ]+(?:collection|documenter)[^" ]+',html)[:20])
-          PY
-      - name: Set up JDK 17      - name: Set up JDK 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin

@@ -431,7 +431,7 @@ fun MetaMovieApp() {
         }
     }
     fun loadOlder() {
-        if (loadingMore || !hasMore || tab != 0 || query.isNotBlank() || selected != "همه") return
+        if (loadingMore || !hasMore) return
         val nextHours = (pageHours + 720).coerceAtMost(87600)
         if (nextHours <= pageHours) { hasMore = false; return }
         loadingMore = true
@@ -449,7 +449,7 @@ fun MetaMovieApp() {
                 pageHours = nextHours
                 saveCatalogCache(context, films, lastSync, pageHours)
                 val addedCount = films.size - previousCount
-                hasMore = addedCount > 0 && nextHours < 87600
+                hasMore = nextHours < 87600
                 loadingMore = false
             }
         }

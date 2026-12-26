@@ -20,22 +20,51 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Verify Upera affiliate-link request
+      - name: Diagnose real catalog IDs for movie and episode
         continue-on-error: true
         run: |
-          status=$(curl -sS --max-time 30 -X POST -H 'Accept: application/json' -H 'Content-Type: application/x-www-form-urlencoded' -o /tmp/affiliate-response.json -w '%{http_code}' 'https://seeko.film/api/v1/ghost/get/getaffiliatelinks?id=61d07550-4f13-11ee-96d7-9b3bec3ea490&type=movie&ref=6491064&traffic=1&token=')
-          echo "AFFILIATE_HTTP_STATUS=$status"
           python3 - <<'PY'
-          import json
+          import json, urllib.request, urllib.parse
+          catalog_url = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=720"
+          req = urllib.request.Request(catalog_url, headers={"Accept":"application/json","User-Agent":"MetaMovie-Diagnostic/1.0"})
           try:
-              data=json.load(open('/tmp/affiliate-response.json', encoding='utf-8'))
-              print("API_STATUS=", data.get("status"))
-              print("MESSAGE=", data.get("message"))
-              print("ERRORS=", data.get("errors"))
-              payload=data.get("data")
-              print("DATA_KEYS=", list(payload.keys()) if isinstance(payload, dict) else type(payload).__name__)
-          except Exception as exc:
-              print("RESPONSE_PARSE_ERROR=", str(exc))
+              root=json.loads(urllib.request.urlopen(req, timeout=35).read().decode("utf-8"))
+              data=root.get("data") or {}
+              bucket=data.get("all_titles") or data.get("new_titles") or {}
+              rows=bucket.get("data") or []
+              print("CATALOG_STATUS=", root.get("status"), "ROWS=", len(rows))
+              for kind, api_type in (("movie","movie"),("episode","episode")):
+                  item=next((x for x in rows if x.get("type")==kind), None)
+                  if not item:
+                      print("NO_SAMPLE_FOR_TYPE=", api_type)
+                      continue
+                  print("SAMPLE_TYPE=", api_type, "ID_PRESENT=", bool(item.get("id")), "UPERA_PRESENT=", bool(item.get("upera")), "OWNER_PRESENT=", bool(item.get("owner")))
+                  for field in ("id","upera"):
+                      value=item.get(field)
+                      if not value:
+                          continue
+                      params=urllib.parse.urlencode({"id":value,"type":api_type,"ref":"6491064","traffic":"1","token":""})
+                      url="https://seeko.film/api/v1/ghost/get/getaffiliatelinks?"+params
+                      r=urllib.request.Request(url, data=b"", method="POST", headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"MetaMovie-Diagnostic/1.0"})
+                      try:
+                          with urllib.request.urlopen(r, timeout=35) as response:
+                              body=response.read().decode("utf-8","replace")
+                              print("TEST",api_type,field,"HTTP",response.status)
+                      except urllib.error.HTTPError as e:
+                          body=e.read().decode("utf-8","replace")
+                          print("TEST",api_type,field,"HTTP",e.code)
+                      try:
+                          result=json.loads(body)
+                          print("BODY_KEYS=",list(result.keys())[:20],"MESSAGE=",str(result.get("message") or result.get("error") or "")[:250])
+                          links=result.get("links")
+                          if isinstance(links,dict):
+                              print("LINK_KEYS=",list(links.keys())[:20])
+                          elif isinstance(links,list):
+                              print("LINK_COUNT=",len(links),"FIRST_LINK_KEYS=",list(links[0].keys())[:15] if links and isinstance(links[0],dict) else type(links[0]).__name__ if links else "empty")
+                      except Exception:
+                          print("BODY_TEXT=",body[:300])
+          except Exception as e:
+              print("DIAGNOSTIC_FAILED=",repr(e))
           PY
       - name: Build debug and release APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleRelease

@@ -22,11 +22,11 @@ jobs:
           gradle-version: '8.9'
       - name: Configure release signing
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.METAMOVIE_KEY_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "$ANDROID_KEYSTORE_BASE64" || (echo "Missing ANDROID_KEYSTORE_BASE64 secret" && exit 1)
+          test -n "$ANDROID_KEYSTORE_BASE64" || (echo "Missing METAMOVIE_KEY_BASE64 secret" && exit 1)
           test -n "$ANDROID_KEYSTORE_PASSWORD" || (echo "Missing ANDROID_KEYSTORE_PASSWORD secret" && exit 1)
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/metamovie-release.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/metamovie-release.jks" >> "$GITHUB_ENV"
@@ -42,7 +42,7 @@ jobs:
           ACTUAL_SHA="$(sha256sum "$KEYSTORE" | awk '{print $1}')"
           EXPECTED_SHA="c9c3358274aa3b3b7023b4944c062c931fff2d6803ff017edf4f9daf178685a3"
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::The GitHub ANDROID_KEYSTORE_BASE64 secret does not match the release keystore file."
+            echo "::error::The GitHub METAMOVIE_KEY_BASE64 secret does not match the release keystore file."
             exit 1
           fi
           keytool -list -keystore "$KEYSTORE" -storetype JKS -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias metamovie >/dev/null

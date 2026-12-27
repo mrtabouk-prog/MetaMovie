@@ -27,6 +27,7 @@ android {
             !releaseKeyPassword.isNullOrBlank()) {
             create("release") {
                 storeFile = file(releaseKeystorePath)
+                storeType = "JKS"
                 storePassword = releaseKeystorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword

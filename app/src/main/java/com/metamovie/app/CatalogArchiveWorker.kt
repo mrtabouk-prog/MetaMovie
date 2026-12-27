@@ -16,6 +16,8 @@ import java.net.URLEncoder
 class CatalogArchiveWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("metamovie_catalog_sync", Context.MODE_PRIVATE)
+        val initial = readCatalogCache(applicationContext)
+        if (initial == null || initial.catalogVersion < 6) return Result.retry()
         var moviePage = prefs.getInt("movie_page", 1)
         var seriesPage = prefs.getInt("series_page", 1)
         var movieLast = prefs.getInt("movie_last", Int.MAX_VALUE)

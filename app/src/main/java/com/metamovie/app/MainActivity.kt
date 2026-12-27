@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.*
 import coil.compose.AsyncImage
@@ -99,7 +98,7 @@ private fun imageUrl(file: String, backdrop: Boolean = false): String {
 
 private fun newTitlesUrl(hours: Int) = "https://seeko.film/api/v1/get/getNewTitles?sort_by=updated_at&age=&lang=&country=&f_type=&traffic=1&limitbyhour=" + hours + "&imdb="
 
-private fun parseCatalog(root: JSONObject, searchQuery: String? = null): List<Film> {
+private fun parseCatalog(root: JSONObject): List<Film> {
     val data = root.optJSONObject("data") ?: JSONObject()
     val cdnRaw = data.opt("cdn") ?: root.opt("cdn")
     val cdnValue = cdnRaw as? JSONObject
@@ -129,15 +128,6 @@ private fun parseCatalog(root: JSONObject, searchQuery: String? = null): List<Fi
         val type = item.optString("type")
         if (type != "movie" && type != "episode") continue
         val title = item.optString("name_fa").takeIf { it.isNotBlank() && it != "null" } ?: item.optString("name")
-        if (!searchQuery.isNullOrBlank()) {
-            val term = searchQuery.trim()
-            val searchableNames = listOf(
-                title, item.optString("name"), item.optString("series_name_fa"),
-                item.optString("series_name"), item.optString("parent_name_fa"),
-                item.optString("parent_name")
-            ).filter { it.isNotBlank() && it != "null" }
-            if (searchableNames.none { it.contains(term, ignoreCase = true) || cleanSeriesTitle(it).contains(term, ignoreCase = true) }) continue
-        }
         result += Film(
             id = item.optString("id"), title = title, originalTitle = item.optString("name"),
             kind = if (type == "movie") "فیلم" else "قسمت سریال",
@@ -158,7 +148,7 @@ private fun parseCatalog(root: JSONObject, searchQuery: String? = null): List<Fi
     return result
 }
 
-private fun requestCatalog(url: String, onResult: (List<Film>?, String?) -> Unit, searchQuery: String? = null) {
+private fun requestCatalog(url: String, onResult: (List<Film>?, String?) -> Unit) {
     thread {
         var connection: HttpURLConnection? = null
         try {
@@ -171,7 +161,7 @@ private fun requestCatalog(url: String, onResult: (List<Film>?, String?) -> Unit
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             if (code !in 200..299) throw IllegalStateException("خطای سرور: $code")
-            val result = parseCatalog(JSONObject(body), searchQuery)
+            val result = parseCatalog(JSONObject(body))
             mainHandler.post { onResult(result, null) }
         } catch (e: Exception) {
             mainHandler.post { onResult(null, e.message ?: "ارتباط با آپرا برقرار نشد") }
@@ -181,11 +171,6 @@ private fun requestCatalog(url: String, onResult: (List<Film>?, String?) -> Unit
 
 private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
     requestCatalog(catalogUrl(hours), onResult)
-
-// Search the complete catalog window exposed by the Upera endpoint, not only
-// the titles already cached on the device. Keep only matching rows in memory.
-private fun fetchSearchCatalog(query: String, onResult: (List<Film>?, String?) -> Unit) =
-    requestCatalog(catalogUrl(87600), onResult, searchQuery = query)
 
 private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
     requestCatalog(newTitlesUrl(hours.coerceIn(24, 8760)), onResult)
@@ -589,10 +574,6 @@ fun MetaMovieApp() {
     var yearFilter by remember { mutableStateOf("همه سال‌ها") }
     var genreFilter by remember { mutableStateOf("همه ژانرها") }
     var countryFilter by remember { mutableStateOf("همه کشورها") }
-    var query by remember { mutableStateOf("") }
-    var remoteSearchResults by remember { mutableStateOf<List<Film>?>(null) }
-    var remoteSearchLoading by remember { mutableStateOf(false) }
-    var remoteSearchError by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var chosen by remember { mutableStateOf<Film?>(null) }
     var playLoading by remember { mutableStateOf(false) }
@@ -610,7 +591,7 @@ fun MetaMovieApp() {
             downloadOptions.isNotEmpty() -> downloadOptions = emptyList()
             playingUrl != null -> playingUrl = null
             chosen != null -> { chosen = null; mediaLinks = null; playError = null; downloadMessage = null; downloadOptions = emptyList() }
-            tab != 0 -> { tab = 0; query = ""; yearFilter = "همه سال‌ها"; genreFilter = "همه ژانرها"; countryFilter = "همه کشورها" }
+            tab != 0 -> { tab = 0; yearFilter = "همه سال‌ها"; genreFilter = "همه ژانرها"; countryFilter = "همه کشورها" }
             else -> showExitDialog = true
         }
     }
@@ -691,57 +672,28 @@ fun MetaMovieApp() {
     }
     LaunchedEffect(Unit) { load() }
 
-    LaunchedEffect(query) {
-        val searchTerm = query.trim()
-        if (searchTerm.isBlank()) {
-            remoteSearchResults = null
-            remoteSearchError = null
-            remoteSearchLoading = false
-            return@LaunchedEffect
-        }
-        if (searchTerm.length < 2) {
-            remoteSearchResults = emptyList()
-            remoteSearchError = null
-            remoteSearchLoading = false
-            return@LaunchedEffect
-        }
-        delay(650)
-        remoteSearchLoading = true
-        remoteSearchError = null
-        remoteSearchResults = null
-        fetchSearchCatalog(searchTerm) { rows, message ->
-            if (query.trim() == searchTerm) {
-                remoteSearchResults = rows.orEmpty()
-                remoteSearchError = message
-                remoteSearchLoading = false
-            }
-        }
-    }
-
-    val searchSourceFilms = if (query.isNotBlank()) remoteSearchResults.orEmpty() else films
-    val knownFilms = (films + searchSourceFilms).distinctBy { "${it.owner}:${it.id}" }
-    val visibleCatalog = displayCatalog(searchSourceFilms)
+    val knownFilms = films
+    val visibleCatalog = displayCatalog(films)
     val yearOptions = listOf("همه سال‌ها") + visibleCatalog.map { it.year }.filter { it != "—" }.distinct().sortedDescending()
     val genreOptions = listOf("همه ژانرها") + visibleCatalog.flatMap { it.genre.split(',', '،').map(String::trim) }.filter { it.isNotBlank() && it != "بدون ژانر" }.distinct().sorted()
     val countryOptions = listOf("همه کشورها") + visibleCatalog.flatMap { it.country.split(',', '،').map(String::trim) }.filter { it.isNotBlank() && it != "نامشخص" }.distinct().sorted()
     val filtered = visibleCatalog.filter { film ->
         val animation = film.genre.contains("animation", true) || film.genre.contains("انیمیشن") || film.genre.contains("کارتون")
-        val sectionMatch = if (query.isNotBlank() && tab in 0..2) true else when (tab) {
+        val sectionMatch = when (tab) {
             0 -> film.kind == "فیلم" && !animation
             1 -> film.kind == "سریال" && !animation
             2 -> animation
             3 -> (if (film.kind == "سریال") knownFilms.filter { seriesGroupKey(it) == film.seriesId }.any { favorites.contains(it.id) } else favorites.contains(film.id))
             else -> true
         }
-        val textMatch = query.isBlank() || film.title.contains(query, true) || film.originalTitle.contains(query, true) || film.genre.contains(query, true)
         val yearMatch = yearFilter == "همه سال‌ها" || film.year == yearFilter
         val genreMatch = genreFilter == "همه ژانرها" || film.genre.contains(genreFilter, true)
         val countryMatch = countryFilter == "همه کشورها" || film.country.contains(countryFilter, true)
-        sectionMatch && textMatch && yearMatch && genreMatch && countryMatch
+        sectionMatch && yearMatch && genreMatch && countryMatch
     }
 
     val lastVisibleIndex by remember { androidx.compose.runtime.derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 } }
-    LaunchedEffect(lastVisibleIndex, filtered.size, loadingMore, loading, tab, query, yearFilter, genreFilter, countryFilter, hasMore, listState.isScrollInProgress) { if (query.isBlank() && listState.isScrollInProgress && filtered.isNotEmpty() && lastVisibleIndex >= filtered.size - 3) loadOlder() }
+    LaunchedEffect(lastVisibleIndex, filtered.size, loadingMore, loading, tab, yearFilter, genreFilter, countryFilter, hasMore, listState.isScrollInProgress) { if (listState.isScrollInProgress && filtered.isNotEmpty() && lastVisibleIndex >= filtered.size - 3) loadOlder() }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Night, surface = Panel, primary = Purple, onBackground = Color.White, onSurface = Color.White)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -850,10 +802,6 @@ fun MetaMovieApp() {
                         IconButton(onClick = { load() }, enabled = !loading && !syncing) { Icon(Icons.Default.Refresh, "به‌روزرسانی", tint = Purple) }
                         Text("M", color = Purple, fontSize = 28.sp, fontWeight = FontWeight.Black)
                     }
-                    OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        placeholder = { Text("جست‌وجوی فیلم یا سریال...", color = Muted) },
-                        leadingIcon = { Icon(Icons.Default.Search, null, tint = Purple) }, singleLine = true, shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Purple, unfocusedBorderColor = Color(0xFF383244), focusedTextColor = Color.White, unfocusedTextColor = Color.White))
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilterDropdown("سال تولید", yearOptions, yearFilter) { yearFilter = it }
                         FilterDropdown("ژانر", genreOptions, genreFilter) { genreFilter = it }
@@ -881,17 +829,11 @@ fun MetaMovieApp() {
                         else -> LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(filtered, key = { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }) { film -> FilmRow(film, favorites.contains(film.id)) { chosen = film; mediaLinks = readMediaLinkCache(context, film) } }
                             if (filtered.isEmpty()) item {
-                                val message = when {
-                                    query.length < 2 && query.isNotBlank() -> "برای جستجو حداقل دو حرف وارد کنید."
-                                    remoteSearchLoading -> "در حال جستجو در آرشیو آپرا..."
-                                    remoteSearchError != null -> remoteSearchError ?: "جستجو ناموفق بود."
-                                    else -> "موردی در آرشیو آپرا پیدا نشد."
-                                }
-                                Text(message, color = Muted, modifier = Modifier.padding(24.dp))
+                                Text("موردی در این بخش پیدا نشد.", color = Muted, modifier = Modifier.padding(24.dp))
                             }
                             if (loadingMore) item { Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(20.dp), color = Purple); Spacer(Modifier.width(10.dp)); Text("در حال بارگذاری عناوین قدیمی‌تر...", color = Muted) } }
                             if (olderError != null) item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("تلاش دوباره برای عناوین قدیمی‌تر", color = Purple) } }
-                            if (hasMore && !loadingMore && olderError == null && tab == 0 && query.isBlank() && yearFilter == "همه سال‌ها" && genreFilter == "همه ژانرها" && countryFilter == "همه کشورها") item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("بارگذاری عناوین قدیمی‌تر", color = Purple) } }
+                            if (hasMore && !loadingMore && olderError == null && tab == 0 && yearFilter == "همه سال‌ها" && genreFilter == "همه ژانرها" && countryFilter == "همه کشورها") item { TextButton(onClick = { loadOlder() }, modifier = Modifier.fillMaxWidth()) { Text("بارگذاری عناوین قدیمی‌تر", color = Purple) } }
                             if (!hasMore && films.isNotEmpty()) item { Text("پایان آرشیو قابل دریافت", color = Muted, modifier = Modifier.fillMaxWidth().padding(18.dp)) }
                         }
                     }

@@ -95,6 +95,47 @@ jobs:
               except Exception as e:
                 print("PROBE",endpoint,params,"ERROR",str(e)[:180])
           PY
+      - name: Probe official paginated movie and series catalog APIs
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.parse, urllib.error, os
+          headers={"Accept":"application/json","Content-Type":"application/x-www-form-urlencoded","User-Agent":"MetaMovie-Pagination-Probe/1.0"}
+          results={}
+          for kind,path in [("movies","movies/sort"),("series","series/sort")]:
+              for page in (1,2):
+                  params={"trending":"6","genre":"all","free":"1","country":"0","persian":"0","query":"","affiliate":"1","imdb":"","page":str(page)}
+                  url="https://seeko.film/api/v1/ghost/get/"+path+"?"+urllib.parse.urlencode(params)
+                  req=urllib.request.Request(url,data=b"",method="POST",headers=headers)
+                  try:
+                      with urllib.request.urlopen(req,timeout=40) as response:
+                          raw=response.read().decode("utf-8","replace")
+                          try: obj=json.loads(raw)
+                          except Exception: obj={"raw":raw[:5000]}
+                          results[kind+"_page_"+str(page)]={"http":response.status,"body":obj}
+                          data=obj.get("data") if isinstance(obj,dict) else None
+                          print("PAGINATION",kind,"PAGE",page,"HTTP",response.status,"ROOT_KEYS",list(obj.keys())[:20] if isinstance(obj,dict) else type(obj).__name__,"DATA_TYPE",type(data).__name__,"DATA_KEYS",list(data.keys())[:20] if isinstance(data,dict) else "","COUNT",len(data) if isinstance(data,(list,dict)) else None)
+                          if isinstance(data,dict):
+                              for k,v in data.items():
+                                  if isinstance(v,list) and v and isinstance(v[0],dict):
+                                      print("SAMPLE",kind,k,json.dumps(v[0],ensure_ascii=False)[:1800])
+                  except urllib.error.HTTPError as e:
+                      raw=e.read().decode("utf-8","replace")
+                      results[kind+"_page_"+str(page)]={"http":e.code,"body":raw[:5000]}
+                      print("PAGINATION",kind,"PAGE",page,"HTTP",e.code,"BODY",raw[:500])
+                  except Exception as e:
+                      results[kind+"_page_"+str(page)]={"error":repr(e)}
+                      print("PAGINATION_ERROR",kind,page,repr(e))
+          os.makedirs("/tmp",exist_ok=True)
+          with open("/tmp/upera-pagination.json","w") as out: json.dump(results,out,ensure_ascii=False)
+          PY
+      - name: Preserve paginated API diagnostic response
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Upera-pagination-diagnostic
+          path: /tmp/upera-pagination.json
+          if-no-files-found: warn
       - name: Inspect official Postman collection document metadata
         continue-on-error: true
         run: |

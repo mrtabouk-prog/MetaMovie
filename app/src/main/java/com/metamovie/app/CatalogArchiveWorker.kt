@@ -119,7 +119,7 @@ class CatalogArchiveWorker(context: Context, params: WorkerParameters) : Worker(
                         backdropFile = item.optString("backdrop"),
                         owner = item.optString("owner"),
                         uperaId = item.optString("upera"),
-                        seriesId = if (movie) "" else id,
+                        seriesId = if (movie) "" else "id:${item.optString("owner").ifBlank { "unknown-owner" }}:$id",
                         season = "",
                         episode = "",
                         dubbed = item.optInt("dubbed") == 1,

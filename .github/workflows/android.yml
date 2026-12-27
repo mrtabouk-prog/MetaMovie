@@ -108,9 +108,17 @@ jobs:
               for pattern in [r'<title[^>]*>(.*?)</title>',r'<script[^>]+src=["\']([^"\']+)',r'https?[^"\']+']:
                   vals=re.findall(pattern,html,re.I)
                   print("MATCHES",pattern,vals[:20])
-              for term in ["Get Movies","Get Series","getMovies","collectionUid","documenter"]:
-                  i=html.lower().find(term.lower())
-                  print("TERM",term,"INDEX",i,"SNIP",html[max(0,i-300):i+800] if i>=0 else "")
+              for endpoint in [
+                  "https://documenter.gw.postman.com/api/collections/11705060/TVeiEBTs?segregateAuth=true&versionTag=latest",
+                  "https://documenter-api.postman.tech/view/11705060/TVeiEBTs",
+              ]:
+                  try:
+                      api_req=urllib.request.Request(endpoint,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"})
+                      payload=urllib.request.urlopen(api_req,timeout=30).read().decode("utf-8","replace")
+                      print("POSTMAN_API_URL",endpoint,"LENGTH",len(payload),"START",payload[:18000])
+                      open("/tmp/upera-postman.json","w").write(payload)
+                  except Exception as e:
+                      print("POSTMAN_API_FAILED",endpoint,repr(e))
           except Exception as e:
               print("DOC_FETCH_FAILED",repr(e))
           PY

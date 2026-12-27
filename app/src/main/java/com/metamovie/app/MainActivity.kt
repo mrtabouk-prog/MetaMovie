@@ -57,8 +57,8 @@ private val Panel = Color(0xFF171422)
 private val Purple = Color(0xFFB32CFF)
 private val Muted = Color(0xFFAAA5B8)
 private val mainHandler = Handler(Looper.getMainLooper())
-private var cdnPosterBase = ""
-private var cdnBackdropBase = ""
+internal var cdnPosterBase = ""
+internal var cdnBackdropBase = ""
 private const val API_REF = "6491064"
 private fun catalogUrl(hours: Int) = "https://seeko.film/api/v1/get/getAllTitles?sort_by=created_at&age=&lang=&country=&f_type=&traffic=1&imdb=&limitbyhour=${hours.coerceIn(24, 87600)}"
 
@@ -177,7 +177,7 @@ private fun fetchCatalog(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
 private fun fetchNewTitles(hours: Int, onResult: (List<Film>?, String?) -> Unit) =
     requestCatalog(newTitlesUrl(hours.coerceIn(24, 8760)), onResult)
 
-private data class CatalogCache(val films: List<Film>, val lastSync: Long, val pageHours: Int, val catalogVersion: Int)
+data class CatalogCache(val films: List<Film>, val lastSync: Long, val pageHours: Int, val catalogVersion: Int)
 
 private fun cleanSeriesTitle(value: String): String {
     return value
@@ -215,7 +215,7 @@ private fun displayCatalog(all: List<Film>): List<Film> {
     }
     return (movies + directSeries + series).distinctBy { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }
 }
-private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long, pageHours: Int = 24) {
+fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long, pageHours: Int = 24) {
     try {
         val rows = JSONArray()
         films.forEach { f ->
@@ -234,7 +234,7 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
     } catch (_: Exception) { }
 }
 
-private fun readCatalogCache(context: android.content.Context): CatalogCache? {
+fun readCatalogCache(context: android.content.Context): CatalogCache? {
     return try {
         val file = context.getFileStreamPath("metamovie_catalog_cache.json")
         if (!file.exists()) return null
@@ -675,7 +675,23 @@ fun MetaMovieApp() {
             }
         }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) {
+        load()
+        val constraints = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
+        val request = androidx.work.OneTimeWorkRequestBuilder<CatalogArchiveWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        androidx.work.WorkManager.getInstance(context).enqueueUniqueWork("metamovie-full-catalog", androidx.work.ExistingWorkPolicy.KEEP, request)
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val cached = readCatalogCache(context)
+            if (cached != null && cached.films.size > films.size) films = cached.films
+            catalogProgress = context.getSharedPreferences("metamovie_catalog_sync", android.content.Context.MODE_PRIVATE).getString("status", catalogProgress) ?: catalogProgress
+            delay(2500)
+        }
+    }
 
     val knownFilms = films
     val visibleCatalog = displayCatalog(films)

@@ -49,6 +49,8 @@ import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
+import androidx.work.*
+import java.util.concurrent.TimeUnit
 
 private val Night = Color(0xFF090811)
 private val Panel = Color(0xFF171422)
@@ -206,11 +208,12 @@ private fun seriesGroupKey(film: Film): String {
 private fun displayCatalog(all: List<Film>): List<Film> {
     val movies = all.filter { it.kind == "فیلم" }
     val episodes = all.filter { it.kind == "قسمت سریال" }
+    val directSeries = all.filter { it.kind == "سریال" }
     val series = episodes.groupBy { seriesGroupKey(it) }.values.mapNotNull { eps ->
         val first = eps.minWithOrNull(compareBy<Film>({ it.season.toIntOrNull() ?: Int.MAX_VALUE }, { it.episode.toIntOrNull() ?: Int.MAX_VALUE })) ?: return@mapNotNull null
         first.copy(kind = "سریال", seriesId = seriesGroupKey(first), title = cleanSeriesTitle(first.title), originalTitle = cleanSeriesTitle(first.originalTitle))
     }
-    return (movies + series).distinctBy { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }
+    return (movies + directSeries + series).distinctBy { if (it.kind == "سریال") "series:${it.seriesId}" else "${it.owner}:${it.id}" }
 }
 private fun saveCatalogCache(context: android.content.Context, films: List<Film>, lastSync: Long, pageHours: Int = 24) {
     try {
@@ -224,7 +227,7 @@ private fun saveCatalogCache(context: android.content.Context, films: List<Film>
                 .put("dubbed",f.dubbed).put("subtitle",f.subtitle).put("country",f.country))
         }
         val cache = JSONObject().put("films",rows).put("posterCdn",cdnPosterBase)
-            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",6)
+            .put("backdropCdn",cdnBackdropBase).put("lastSync",lastSync).put("pageHours",pageHours).put("catalogVersion",7)
         context.openFileOutput("metamovie_catalog_cache.json", android.content.Context.MODE_PRIVATE).use {
             it.write(cache.toString().toByteArray(Charsets.UTF_8))
         }
@@ -561,7 +564,7 @@ private fun downloadMovieFile(context: android.content.Context, url: String, tit
 fun MetaMovieApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val initialCache = remember(context) { readCatalogCache(context) }
-    var films by remember { mutableStateOf(if (initialCache?.catalogVersion == 6) initialCache.films else emptyList()) }
+    var films by remember { mutableStateOf(if ((initialCache?.catalogVersion ?: 0) >= 6) initialCache!!.films else emptyList()) }
     var lastSync by remember { mutableLongStateOf(initialCache?.lastSync ?: 0L) }
     var loading by remember { mutableStateOf(initialCache == null) }
     var syncing by remember { mutableStateOf(initialCache != null) }
@@ -574,6 +577,8 @@ fun MetaMovieApp() {
     var yearFilter by remember { mutableStateOf("همه سال‌ها") }
     var genreFilter by remember { mutableStateOf("همه ژانرها") }
     var countryFilter by remember { mutableStateOf("همه کشورها") }
+    var searchQuery by remember { mutableStateOf("") }
+    var catalogProgress by remember { mutableStateOf(context.getSharedPreferences("metamovie_catalog_sync", android.content.Context.MODE_PRIVATE).getString("status", "در انتظار دریافت آرشیو") ?: "در انتظار دریافت آرشیو") }
     var tab by remember { mutableIntStateOf(0) }
     var chosen by remember { mutableStateOf<Film?>(null) }
     var playLoading by remember { mutableStateOf(false) }
@@ -679,6 +684,7 @@ fun MetaMovieApp() {
     val countryOptions = listOf("همه کشورها") + visibleCatalog.flatMap { it.country.split(',', '،').map(String::trim) }.filter { it.isNotBlank() && it != "نامشخص" }.distinct().sorted()
     val filtered = visibleCatalog.filter { film ->
         val animation = film.genre.contains("animation", true) || film.genre.contains("انیمیشن") || film.genre.contains("کارتون")
+        val queryMatch = searchQuery.isBlank() || film.title.contains(searchQuery, true) || film.originalTitle.contains(searchQuery, true) || film.description.contains(searchQuery, true)
         val sectionMatch = when (tab) {
             0 -> film.kind == "فیلم" && !animation
             1 -> film.kind == "سریال" && !animation
@@ -689,7 +695,7 @@ fun MetaMovieApp() {
         val yearMatch = yearFilter == "همه سال‌ها" || film.year == yearFilter
         val genreMatch = genreFilter == "همه ژانرها" || film.genre.contains(genreFilter, true)
         val countryMatch = countryFilter == "همه کشورها" || film.country.contains(countryFilter, true)
-        sectionMatch && yearMatch && genreMatch && countryMatch
+        sectionMatch && yearMatch && genreMatch && countryMatch && queryMatch
     }
 
     val lastVisibleIndex by remember { androidx.compose.runtime.derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 } }
@@ -802,6 +808,8 @@ fun MetaMovieApp() {
                         IconButton(onClick = { load() }, enabled = !loading && !syncing) { Icon(Icons.Default.Refresh, "به‌روزرسانی", tint = Purple) }
                         Text("M", color = Purple, fontSize = 28.sp, fontWeight = FontWeight.Black)
                     }
+                    OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), singleLine = true, placeholder = { Text("جستجو در عناوین دریافت‌شده...") }, trailingIcon = { if (searchQuery.isNotEmpty()) IconButton(onClick = { searchQuery = "" }) { Icon(Icons.Default.Close, "پاک کردن", tint = Muted) } }, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Purple, unfocusedBorderColor = Panel))
+                    Text(catalogProgress, color = Muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp))
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilterDropdown("سال تولید", yearOptions, yearFilter) { yearFilter = it }
                         FilterDropdown("ژانر", genreOptions, genreFilter) { genreFilter = it }

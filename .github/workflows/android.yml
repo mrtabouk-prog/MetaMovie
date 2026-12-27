@@ -25,13 +25,32 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          set -euo pipefail
           test -n "$ANDROID_KEYSTORE_BASE64" || (echo "Missing ANDROID_KEYSTORE_BASE64 secret" && exit 1)
           test -n "$ANDROID_KEYSTORE_PASSWORD" || (echo "Missing ANDROID_KEYSTORE_PASSWORD secret" && exit 1)
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/metamovie-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/metamovie-release.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/metamovie-release.jks" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_ALIAS=metamovie" >> "$GITHUB_ENV"
           echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+      - name: Validate release keystore and private key
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/metamovie-release.jks"
+          ACTUAL_SHA="$(sha256sum "$KEYSTORE" | awk '{print $1}')"
+          EXPECTED_SHA="c9c3358274aa3b3b7023b4944c062c931fff2d6803ff017edf4f9daf178685a3"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::The GitHub ANDROID_KEYSTORE_BASE64 secret does not match the release keystore file."
+            exit 1
+          fi
+          keytool -list -keystore "$KEYSTORE" -storetype JKS -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias metamovie >/dev/null
+          mkdir -p "$RUNNER_TEMP/key-check"
+          printf 'keystore validation\n' > "$RUNNER_TEMP/key-check/check.txt"
+          (cd "$RUNNER_TEMP/key-check" && jar cf check.jar check.txt)
+          jarsigner -keystore "$KEYSTORE" -storetype JKS -storepass "$ANDROID_KEYSTORE_PASSWORD" -keypass "$ANDROID_KEYSTORE_PASSWORD" "$RUNNER_TEMP/key-check/check.jar" metamovie >/dev/null
+          echo "Release keystore, alias, and private-key password validated."
       - name: Build debug and signed release APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
       - name: Verify release APK signature

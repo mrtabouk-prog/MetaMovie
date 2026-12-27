@@ -95,6 +95,25 @@ jobs:
               except Exception as e:
                 print("PROBE",endpoint,params,"ERROR",str(e)[:180])
           PY
+      - name: Inspect official Postman collection document metadata
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import urllib.request, re
+          u="https://documenter.getpostman.com/view/11705060/TVeiEBTs"
+          req=urllib.request.Request(u,headers={"User-Agent":"Mozilla/5.0","Accept":"text/html"})
+          try:
+              html=urllib.request.urlopen(req,timeout=30).read().decode("utf-8","replace")
+              print("DOC_HTML_LENGTH",len(html))
+              for pattern in [r'<title[^>]*>(.*?)</title>',r'<script[^>]+src=["\']([^"\']+)',r'https?[^"\']+']:
+                  vals=re.findall(pattern,html,re.I)
+                  print("MATCHES",pattern,vals[:20])
+              for term in ["Get Movies","Get Series","getMovies","collectionUid","documenter"]:
+                  i=html.lower().find(term.lower())
+                  print("TERM",term,"INDEX",i,"SNIP",html[max(0,i-300):i+800] if i>=0 else "")
+          except Exception as e:
+              print("DOC_FETCH_FAILED",repr(e))
+          PY
       - name: Build debug and release APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
       - name: Upload debug APK

@@ -1,0 +1,55 @@
+name: Build MetaMovie APK from uploaded ZIP
+
+on:
+  push:
+    branches:
+      - metamovie-android-zip
+    paths:
+      - 'MetaMovie-android.zip'
+      - '.github/workflows/build-from-zip.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Extract uploaded Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s MetaMovie-android.zip
+          mkdir -p "$RUNNER_TEMP/metamovie-project"
+          unzip -q MetaMovie-android.zip -d "$RUNNER_TEMP/metamovie-project"
+          test -d "$RUNNER_TEMP/metamovie-project/MetaMovie"
+          cp -a "$RUNNER_TEMP/metamovie-project/MetaMovie/." .
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaMovie-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

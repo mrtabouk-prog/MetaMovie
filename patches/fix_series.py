@@ -149,16 +149,5 @@ if old_filter not in s:
 s = s.replace(old_filter, new_filter, 1)
 api.write_text(s, encoding="utf-8")
 
-detail = Path("app/src/main/java/com/metamovie/app/Detail.kt")
-d = detail.read_text(encoding="utf-8")
-old_label = """                    ) { Text("قسمت ${e.number}", color = Color.White) }"""
-new_label = """                    ) {
-                        Text(
-                            e.name.ifBlank { "قسمت ${e.number}" },
-                            color = Color.White
-                        )
-                    }"""
-if old_label not in d:
-    raise SystemExit("Episode label source did not match; refusing to patch")
-d = d.replace(old_label, new_label, 1)
-detail.write_text(d, encoding="utf-8")
+# Keep the stable, previously working UI label. API titles are not reliable
+# across catalogs and must not replace the numbered episode label.

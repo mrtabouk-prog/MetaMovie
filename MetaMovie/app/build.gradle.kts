@@ -15,6 +15,33 @@ android {
         buildConfigField("String", "API_BASE", "\"https://seeko.film/api/v1\"")
         buildConfigField("String", "API_REF", "\"6491064\"")
     }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+            val keystorePasswordValue = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            val keyAliasValue = System.getenv("ANDROID_KEY_ALIAS")
+            val keyPasswordValue = System.getenv("ANDROID_KEY_PASSWORD")
+
+            require(!keystorePath.isNullOrBlank()) { "ANDROID_KEYSTORE_PATH is required for release signing" }
+            require(!keystorePasswordValue.isNullOrBlank()) { "ANDROID_KEYSTORE_PASSWORD is required for release signing" }
+            require(!keyAliasValue.isNullOrBlank()) { "ANDROID_KEY_ALIAS is required for release signing" }
+            require(!keyPasswordValue.isNullOrBlank()) { "ANDROID_KEY_PASSWORD is required for release signing" }
+
+            storeFile = file(keystorePath)
+            storePassword = keystorePasswordValue
+            keyAlias = keyAliasValue
+            keyPassword = keyPasswordValue
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
+    }
+
     buildFeatures { compose = true; buildConfig = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     compileOptions {

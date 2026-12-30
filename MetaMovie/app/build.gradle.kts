@@ -3,6 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+val keystorePasswordValue = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val keyAliasValue = System.getenv("ANDROID_KEY_ALIAS")
+val keyPasswordValue = System.getenv("ANDROID_KEY_PASSWORD")
+val releaseSigningAvailable = listOf(keystorePath, keystorePasswordValue, keyAliasValue, keyPasswordValue).all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.metamovie.app"
     compileSdk = 34
@@ -18,26 +24,20 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            val keystorePasswordValue = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            val keyAliasValue = System.getenv("ANDROID_KEY_ALIAS")
-            val keyPasswordValue = System.getenv("ANDROID_KEY_PASSWORD")
-
-            require(!keystorePath.isNullOrBlank()) { "ANDROID_KEYSTORE_PATH is required for release signing" }
-            require(!keystorePasswordValue.isNullOrBlank()) { "ANDROID_KEYSTORE_PASSWORD is required for release signing" }
-            require(!keyAliasValue.isNullOrBlank()) { "ANDROID_KEY_ALIAS is required for release signing" }
-            require(!keyPasswordValue.isNullOrBlank()) { "ANDROID_KEY_PASSWORD is required for release signing" }
-
-            storeFile = file(keystorePath)
-            storePassword = keystorePasswordValue
-            keyAlias = keyAliasValue
-            keyPassword = keyPasswordValue
+            if (releaseSigningAvailable) {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePasswordValue
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
         }
     }
 
     buildTypes {
         getByName("release") {
-            signingConfig = signingConfigs.getByName("release")
+            if (releaseSigningAvailable) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
         }
     }

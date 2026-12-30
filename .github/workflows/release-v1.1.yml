@@ -2,6 +2,9 @@ name: Build MetaMovie v1.1 Release APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - metamovie-source-v1.1
 
 permissions:
   contents: read

@@ -32,6 +32,7 @@ jobs:
           test -f settings.gradle.kts
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
+          python3 patches/fix_series.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4

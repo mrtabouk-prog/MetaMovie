@@ -18,7 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,11 +81,27 @@ fun DetailScreen(title: Title, back: () -> Unit, play: (String) -> Unit) {
                         items(seasons) { s -> FilterChip(s == current, { season = s }, { Text("فصل $s") }) }
                     }
                 }
+                item {
+                    val clipboard = LocalClipboardManager.current
+                    val context = LocalContext.current
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(details.sample))
+                            Toast.makeText(context, "کپی شد", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) { Text("کپی داده‌ی قسمت‌ها (موقت)", color = Blue) }
+                }
                 items(details.episodes.filter { it.season == current }) { e ->
                     OutlinedButton(
                         onClick = { target = Target(e.id, "episode", "${t.name}، قسمت ${e.number}") },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-                    ) { Text("قسمت ${e.number}", color = Color.White) }
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("قسمت ${e.number}", color = Color.White)
+                            if (e.name.isNotEmpty()) Text(e.name, color = Mist, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         }

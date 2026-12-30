@@ -1,4 +1,4 @@
-name: Build MetaMovie APK from uploaded ZIP
+name: Build MetaMovie APK from uploaded ZIP (clean source)
 
 on:
   push:

@@ -23,7 +23,7 @@ data class Title(
 )
 
 data class Episode(val id: String, val season: Int, val number: Int, val name: String)
-data class Details(val title: Title, val episodes: List<Episode>)
+data class Details(val title: Title, val episodes: List<Episode>, val sample: String = "")
 data class MediaLink(val label: String, val url: String)
 
 /** اگر ساختار پاسخ سرور با انتظار برنامه فرق داشته باشد، متن خام آن نمایش داده می‌شود. */
@@ -94,18 +94,19 @@ object Api {
             year = title.year.ifEmpty { full?.year ?: "" },
             rating = title.rating.ifEmpty { full?.rating ?: "" }
         )
+        val raw = mutableListOf<String>()
         val episodes = if (!title.isSeries) emptyList() else all.mapNotNull { o ->
             val id = o.optString("id")
-            val number = Json.first(o, "episode_number", "episode", "number").toIntOrNull()
-            if (id.isEmpty() || id == title.id || number == null) null
-            else Episode(
-                id,
-                Json.first(o, "season_number", "season").toIntOrNull() ?: 1,
-                number,
-                Json.first(o, "name_fa", "title_fa", "name", "title")
-            )
+            val field = Json.first(o, "episode_number", "episode", "number").toIntOrNull()
+            if (id.isEmpty() || id == title.id || field == null) return@mapNotNull null
+            raw.add(o.toString())
+            val name = Json.first(o, "name_fa", "title_fa", "name", "title")
+            // اگر عنوان قسمت شماره داشته باشد، همان معتبرتر است
+            val number = Json.numberInName(name) ?: field
+            val season = Json.first(o, "season_number", "season").toIntOrNull() ?: 1
+            if (season <= 0 || number <= 0) null else Episode(id, season, number, name)
         }.distinctBy { it.id }.sortedWith(compareBy({ it.season }, { it.number }))
-        return Details(merged, episodes)
+        return Details(merged, episodes, raw.joinToString("\n").take(60000))
     }
 
     suspend fun links(id: String, type: String): List<MediaLink> {
@@ -114,7 +115,9 @@ object Api {
             mapOf("id" to id, "type" to type, "ref" to BuildConfig.API_REF, "traffic" to "1", "token" to ""),
             true
         )
-        val links = Json.links(parse(text))
+        val all = Json.links(parse(text))
+        // فقط لینک‌های کیفیت؛ HLS، پلیر و آپرا پلاس نمایش داده نمی‌شوند
+        val links = all.filter { it.label.contains("کیفیت") }
         if (links.isEmpty()) throw ApiException("لینکی برای این عنوان دریافت نشد", text.take(1500))
         return links
     }
@@ -139,6 +142,13 @@ private object Json {
             if (v is Number) return v.toString()
         }
         return ""
+    }
+
+    private val episodeInName = Regex("قسمت\\s*([0-9۰-۹]+)")
+
+    fun numberInName(name: String): Int? {
+        val digits = episodeInName.find(name)?.groupValues?.get(1) ?: return null
+        return digits.map { it.digitToIntOrNull() ?: return null }.joinToString("").toIntOrNull()
     }
 
     /** آدرس‌های پایه‌ی تصاویر: کلید -> آدرس */

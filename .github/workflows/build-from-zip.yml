@@ -27,6 +27,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/metamovie-project"
           unzip -q MetaMovie-android.zip -d "$RUNNER_TEMP/metamovie-project"
           test -d "$RUNNER_TEMP/metamovie-project/MetaMovie"
+          rm -rf app
           cp -a "$RUNNER_TEMP/metamovie-project/MetaMovie/." .
           test -f settings.gradle.kts
           test -f app/build.gradle.kts

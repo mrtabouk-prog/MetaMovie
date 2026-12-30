@@ -6,6 +6,7 @@ on:
       - metamovie-android-zip
     paths:
       - 'MetaMovie-android.zip'
+      - 'patches/fix_series.py'
       - '.github/workflows/build-from-zip.yml'
   workflow_dispatch:
 

@@ -18,9 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,17 +78,6 @@ fun DetailScreen(title: Title, back: () -> Unit, play: (String) -> Unit) {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(seasons) { s -> FilterChip(s == current, { season = s }, { Text("فصل $s") }) }
                     }
-                }
-                item {
-                    val clipboard = LocalClipboardManager.current
-                    val context = LocalContext.current
-                    TextButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(details.sample))
-                            Toast.makeText(context, "کپی شد", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    ) { Text("کپی داده‌ی قسمت‌ها (موقت)", color = Blue) }
                 }
                 items(details.episodes.filter { it.season == current }) { e ->
                     OutlinedButton(

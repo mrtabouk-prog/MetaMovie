@@ -17,7 +17,7 @@ jobs:
       - name: Download and extract MetaMovie v1.1 source
         run: |
           curl -fL "https://raw.githubusercontent.com/mrtabouk-prog/MetaMovie/metamovie-android-zip/MetaMovie-android.zip" -o source.zip
-          unzip -q source.zip
+          unzip -qn source.zip
       - name: Commit extracted source files to this branch
         run: |
           git config user.name "github-actions[bot]"
